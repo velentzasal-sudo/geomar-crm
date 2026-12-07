@@ -632,9 +632,12 @@ export default function Orders() {
 
   function openWhatsApp(o) {
     const norm = p => (p || '').replace(/[-\s]/g, '').toUpperCase()
-    const truck = trucks.find(t => norm(t.tr) === norm(o.truck) || norm(t.tractor) === norm(o.truck))
+    const truck = trucks.find(t => norm(t.tr) === norm(o.truck))
     const firm = firms.find(f => f.name?.toLowerCase() === o.firm?.toLowerCase())
-    const phone = truck?.phone?.replace(/\D/g, '') || ''
+    // Κανονικοποίηση τηλεφώνου: αφαίρεση μη-ψηφίων, μετατροπή 0030→30, +30→30
+    let phone = (truck?.phone || '').replace(/\D/g, '')
+    if (phone.startsWith('0030')) phone = phone.slice(2)   // 0030... → 30...
+    else if (phone.startsWith('00')) phone = phone.slice(2) // 00X... → X...
     const addr = firm ? [firm.street, firm.num].filter(Boolean).join(' ') : ''
     const city = firm?.city || ''
     const country = firm?.country || ''
@@ -1155,7 +1158,9 @@ export default function Orders() {
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
           <div className="bg-slate-800 rounded-3xl border border-slate-700 w-full max-w-sm p-6 space-y-4">
             <h2 className="text-white text-lg font-bold text-center">📲 Αποστολή μηνύματος</h2>
-            <p className="text-slate-400 text-sm text-center">Επίλεξε εφαρμογή</p>
+            <p className="text-slate-400 text-sm text-center">
+              {msgModal.phone ? `📞 ${msgModal.phone}` : '⚠️ Δεν βρέθηκε τηλέφωνο'}
+            </p>
             <div className="flex gap-3">
               <button
                 onClick={() => {
