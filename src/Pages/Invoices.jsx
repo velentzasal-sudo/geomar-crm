@@ -510,7 +510,7 @@ export default function Invoices() {
   async function loadAll() {
     setLoading(true)
     const [{ data: inv }, { data: clients }, { data: trucks }] = await Promise.all([
-      supabase.from('invoices').select('*').order('month_sort', { ascending: false }).order('doc_num', { ascending: true }),
+      supabase.from('invoices').select('*').order('month_sort', { ascending: false }).order('doc_num', { ascending: true }).limit(10000),
       supabase.from('clients').select('name').order('name'),
       supabase.from('trucks').select('tr').order('tr'),
     ])
