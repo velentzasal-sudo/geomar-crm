@@ -3,36 +3,26 @@ import { supabase } from '../lib/supabase'
 
 const EMPTY = { name: '', street: '', num: '', tk: '', city: '', country: 'Ιταλία', contact: '', phone: '', email: '', maps_link: '', notes: '' }
 
-// ── Google Places Autocomplete (χρησιμοποιεί window.google από index.html) ──
+// ── Google Places Autocomplete (μέσω /api/places proxy) ──
 function AddressAutocomplete({ onSelect }) {
   const [query, setQuery]     = useState('')
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [open, setOpen]       = useState(false)
   const timerRef              = useRef(null)
-  const sessionToken          = useRef(null)
-
-  function getToken() {
-    if (!sessionToken.current && window.google?.maps?.places) {
-      sessionToken.current = new window.google.maps.places.AutocompleteSessionToken()
-    }
-    return sessionToken.current
-  }
+  const sessionToken          = useRef(crypto.randomUUID())
 
   const search = useCallback((q) => {
     if (q.length < 3) { setResults([]); setOpen(false); return }
     clearTimeout(timerRef.current)
     timerRef.current = setTimeout(async () => {
-      if (!window.google?.maps?.places?.AutocompleteSuggestion) return
       setLoading(true)
       try {
-        const { suggestions } = await window.google.maps.places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
-          input: q,
-          sessionToken: getToken(),
-        })
+        const res = await fetch(`/api/places?type=autocomplete&input=${encodeURIComponent(q)}&sessiontoken=${sessionToken.current}`)
+        const data = await res.json()
         setLoading(false)
-        if (suggestions && suggestions.length > 0) {
-          setResults(suggestions)
+        if (data.predictions?.length) {
+          setResults(data.predictions)
           setOpen(true)
         } else {
           setResults([])
@@ -40,38 +30,35 @@ function AddressAutocomplete({ onSelect }) {
         }
       } catch {
         setLoading(false)
-        setResults([])
-        setOpen(false)
       }
     }, 350)
   }, [])
 
-  async function pick(suggestion) {
-    const placePrediction = suggestion.placePrediction
-    setQuery(placePrediction.text.toString())
+  async function pick(prediction) {
+    setQuery(prediction.description)
     setOpen(false)
     setLoading(true)
     try {
-      const place = placePrediction.toPlace()
-      await place.fetchFields({ fields: ['displayName', 'addressComponents', 'googleMapsURI'] })
-      sessionToken.current = null // reset token
+      const res = await fetch(`/api/places?type=details&place_id=${prediction.place_id}&sessiontoken=${sessionToken.current}`)
+      const data = await res.json()
+      sessionToken.current = crypto.randomUUID()
       setLoading(false)
-      const comps = place.addressComponents || []
-      const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.longText || ''
+      const comps = data.result?.address_components || []
+      const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.long_name || ''
       const fields = {
         street:    get('route'),
         num:       get('street_number'),
         tk:        get('postal_code'),
         city:      get('locality', 'administrative_area_level_3', 'postal_town'),
         country:   get('country'),
-        maps_link: place.googleMapsURI || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placePrediction.text.toString())}`
+        maps_link: data.result?.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}`
       }
-      if (place.displayName && !place.displayName.match(/^\d/)) fields.name = place.displayName
+      if (data.result?.name && !data.result.name.match(/^\d/)) fields.name = data.result.name
       onSelect(fields)
     } catch {
-      sessionToken.current = null
+      sessionToken.current = crypto.randomUUID()
       setLoading(false)
-      onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(suggestion.placePrediction.text.toString())}` })
+      onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}` })
     }
   }
 
@@ -91,19 +78,14 @@ function AddressAutocomplete({ onSelect }) {
       </div>
       {open && (
         <div className="absolute z-50 mt-1 w-full bg-slate-800 border border-slate-600 rounded-xl shadow-2xl overflow-hidden">
-          {results.map((r, i) => {
-            const pp = r.placePrediction
-            const main = pp?.mainText?.toString() || pp?.text?.toString() || ''
-            const secondary = pp?.secondaryText?.toString() || ''
-            return (
-              <button key={i} type="button"
-                onMouseDown={() => pick(r)}
-                className="w-full text-left px-3 py-2.5 text-sm text-white hover:bg-slate-700 border-b border-slate-700/50 last:border-0">
-                <span className="font-medium">{main}</span>
-                {secondary && <span className="text-slate-400 text-xs ml-2">{secondary}</span>}
-              </button>
-            )
-          })}
+          {results.map((r) => (
+            <button key={r.place_id} type="button"
+              onMouseDown={() => pick(r)}
+              className="w-full text-left px-3 py-2.5 text-sm text-white hover:bg-slate-700 border-b border-slate-700/50 last:border-0">
+              <span className="font-medium">{r.structured_formatting?.main_text}</span>
+              <span className="text-slate-400 text-xs ml-2">{r.structured_formatting?.secondary_text}</span>
+            </button>
+          ))}
         </div>
       )}
       <p className="text-slate-600 text-xs mt-1">Πληκτρολόγησε → επίλεξε για αυτόματη συμπλήρωση</p>
