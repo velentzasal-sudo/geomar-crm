@@ -3,63 +3,83 @@ import { supabase } from '../lib/supabase'
 
 const EMPTY = { name: '', street: '', num: '', tk: '', city: '', country: 'Ιταλία', contact: '', phone: '', email: '', maps_link: '', notes: '' }
 
-// ── Google Places Autocomplete (μέσω /api/places proxy) ───────────
+// ── Google Places Autocomplete (χρησιμοποιεί window.google από index.html) ──
 function AddressAutocomplete({ onSelect }) {
   const [query, setQuery]     = useState('')
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [open, setOpen]       = useState(false)
   const timerRef              = useRef(null)
-  const sessionToken          = useRef(Math.random().toString(36).slice(2))
+  const svcRef                = useRef(null)
+  const sessionToken          = useRef(null)
+
+  function getSvc() {
+    if (!svcRef.current && window.google?.maps?.places) {
+      svcRef.current = new window.google.maps.places.AutocompleteService()
+    }
+    return svcRef.current
+  }
+
+  function getToken() {
+    if (!sessionToken.current && window.google?.maps?.places) {
+      sessionToken.current = new window.google.maps.places.AutocompleteSessionToken()
+    }
+    return sessionToken.current
+  }
 
   const search = useCallback((q) => {
     if (q.length < 3) { setResults([]); setOpen(false); return }
     clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(async () => {
+    timerRef.current = setTimeout(() => {
+      const svc = getSvc()
+      if (!svc) return
       setLoading(true)
-      try {
-        const res = await fetch(`/api/places?type=autocomplete&input=${encodeURIComponent(q)}&sessiontoken=${sessionToken.current}`)
-        const data = await res.json()
-        setResults(data.predictions || [])
-        setOpen((data.predictions || []).length > 0)
-      } catch (e) {
-        setResults([])
-      } finally {
-        setLoading(false)
-      }
+      svc.getPlacePredictions(
+        { input: q, sessionToken: getToken() },
+        (predictions, status) => {
+          setLoading(false)
+          if (status === window.google.maps.places.PlacesServiceStatus.OK && predictions) {
+            setResults(predictions)
+            setOpen(true)
+          } else {
+            setResults([])
+            setOpen(false)
+          }
+        }
+      )
     }, 350)
   }, [])
 
-  async function pick(prediction) {
+  function pick(prediction) {
     setQuery(prediction.description)
     setOpen(false)
     setLoading(true)
-    try {
-      const res = await fetch(`/api/places?type=details&place_id=${prediction.place_id}&sessiontoken=${sessionToken.current}`)
-      const data = await res.json()
-      sessionToken.current = Math.random().toString(36).slice(2)
 
-      const comps = data.result?.address_components || []
-      const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.long_name || ''
-
-      const fields = {
-        street:    get('route'),
-        num:       get('street_number'),
-        tk:        get('postal_code'),
-        city:      get('locality', 'administrative_area_level_3', 'postal_town'),
-        country:   get('country'),
-        maps_link: data.result?.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}`
+    const placesDiv = document.createElement('div')
+    const svc = new window.google.maps.places.PlacesService(placesDiv)
+    svc.getDetails(
+      { placeId: prediction.place_id, fields: ['name', 'address_components', 'url'], sessionToken: sessionToken.current },
+      (place, status) => {
+        sessionToken.current = null // reset token
+        setLoading(false)
+        if (status !== window.google.maps.places.PlacesServiceStatus.OK || !place) {
+          onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}` })
+          return
+        }
+        const comps = place.address_components || []
+        const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.long_name || ''
+        const fields = {
+          street:    get('route'),
+          num:       get('street_number'),
+          tk:        get('postal_code'),
+          city:      get('locality', 'administrative_area_level_3', 'postal_town'),
+          country:   get('country'),
+          maps_link: place.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}`
+        }
+        if (place.name && !place.name.match(/^\d/)) fields.name = place.name
+        onSelect(fields)
       }
-      // Αν είναι φίρμα (έχει όνομα διαφορετικό από διεύθυνση), γέμισε και το name
-      if (data.result?.name && !data.result.name.match(/^\d/)) {
-        fields.name = data.result.name
-      }
-      onSelect(fields)
-    } catch (e) {
-      onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}` })
-    } finally {
-      setLoading(false)
-    }
+    )
   }
 
   return (
