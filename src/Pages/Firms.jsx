@@ -10,15 +10,7 @@ function AddressAutocomplete({ onSelect }) {
   const [loading, setLoading] = useState(false)
   const [open, setOpen]       = useState(false)
   const timerRef              = useRef(null)
-  const svcRef                = useRef(null)
   const sessionToken          = useRef(null)
-
-  function getSvc() {
-    if (!svcRef.current && window.google?.maps?.places) {
-      svcRef.current = new window.google.maps.places.AutocompleteService()
-    }
-    return svcRef.current
-  }
 
   function getToken() {
     if (!sessionToken.current && window.google?.maps?.places) {
@@ -30,56 +22,57 @@ function AddressAutocomplete({ onSelect }) {
   const search = useCallback((q) => {
     if (q.length < 3) { setResults([]); setOpen(false); return }
     clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => {
-      const svc = getSvc()
-      if (!svc) return
+    timerRef.current = setTimeout(async () => {
+      if (!window.google?.maps?.places?.AutocompleteSuggestion) return
       setLoading(true)
-      svc.getPlacePredictions(
-        { input: q, sessionToken: getToken() },
-        (predictions, status) => {
-          setLoading(false)
-          if (status === window.google.maps.places.PlacesServiceStatus.OK && predictions) {
-            setResults(predictions)
-            setOpen(true)
-          } else {
-            setResults([])
-            setOpen(false)
-          }
+      try {
+        const { suggestions } = await window.google.maps.places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+          input: q,
+          sessionToken: getToken(),
+        })
+        setLoading(false)
+        if (suggestions && suggestions.length > 0) {
+          setResults(suggestions)
+          setOpen(true)
+        } else {
+          setResults([])
+          setOpen(false)
         }
-      )
+      } catch {
+        setLoading(false)
+        setResults([])
+        setOpen(false)
+      }
     }, 350)
   }, [])
 
-  function pick(prediction) {
-    setQuery(prediction.description)
+  async function pick(suggestion) {
+    const placePrediction = suggestion.placePrediction
+    setQuery(placePrediction.text.toString())
     setOpen(false)
     setLoading(true)
-
-    const placesDiv = document.createElement('div')
-    const svc = new window.google.maps.places.PlacesService(placesDiv)
-    svc.getDetails(
-      { placeId: prediction.place_id, fields: ['name', 'address_components', 'url'], sessionToken: sessionToken.current },
-      (place, status) => {
-        sessionToken.current = null // reset token
-        setLoading(false)
-        if (status !== window.google.maps.places.PlacesServiceStatus.OK || !place) {
-          onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}` })
-          return
-        }
-        const comps = place.address_components || []
-        const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.long_name || ''
-        const fields = {
-          street:    get('route'),
-          num:       get('street_number'),
-          tk:        get('postal_code'),
-          city:      get('locality', 'administrative_area_level_3', 'postal_town'),
-          country:   get('country'),
-          maps_link: place.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}`
-        }
-        if (place.name && !place.name.match(/^\d/)) fields.name = place.name
-        onSelect(fields)
+    try {
+      const place = placePrediction.toPlace()
+      await place.fetchFields({ fields: ['displayName', 'addressComponents', 'googleMapsURI'] })
+      sessionToken.current = null // reset token
+      setLoading(false)
+      const comps = place.addressComponents || []
+      const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.longText || ''
+      const fields = {
+        street:    get('route'),
+        num:       get('street_number'),
+        tk:        get('postal_code'),
+        city:      get('locality', 'administrative_area_level_3', 'postal_town'),
+        country:   get('country'),
+        maps_link: place.googleMapsURI || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placePrediction.text.toString())}`
       }
-    )
+      if (place.displayName && !place.displayName.match(/^\d/)) fields.name = place.displayName
+      onSelect(fields)
+    } catch {
+      sessionToken.current = null
+      setLoading(false)
+      onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(suggestion.placePrediction.text.toString())}` })
+    }
   }
 
   return (
@@ -98,14 +91,19 @@ function AddressAutocomplete({ onSelect }) {
       </div>
       {open && (
         <div className="absolute z-50 mt-1 w-full bg-slate-800 border border-slate-600 rounded-xl shadow-2xl overflow-hidden">
-          {results.map((r) => (
-            <button key={r.place_id} type="button"
-              onMouseDown={() => pick(r)}
-              className="w-full text-left px-3 py-2.5 text-sm text-white hover:bg-slate-700 border-b border-slate-700/50 last:border-0">
-              <span className="font-medium">{r.structured_formatting?.main_text}</span>
-              <span className="text-slate-400 text-xs ml-2">{r.structured_formatting?.secondary_text}</span>
-            </button>
-          ))}
+          {results.map((r, i) => {
+            const pp = r.placePrediction
+            const main = pp?.mainText?.toString() || pp?.text?.toString() || ''
+            const secondary = pp?.secondaryText?.toString() || ''
+            return (
+              <button key={i} type="button"
+                onMouseDown={() => pick(r)}
+                className="w-full text-left px-3 py-2.5 text-sm text-white hover:bg-slate-700 border-b border-slate-700/50 last:border-0">
+                <span className="font-medium">{main}</span>
+                {secondary && <span className="text-slate-400 text-xs ml-2">{secondary}</span>}
+              </button>
+            )
+          })}
         </div>
       )}
       <p className="text-slate-600 text-xs mt-1">Πληκτρολόγησε → επίλεξε για αυτόματη συμπλήρωση</p>
