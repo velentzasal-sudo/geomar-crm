@@ -3,55 +3,63 @@ import { supabase } from '../lib/supabase'
 
 const EMPTY = { name: '', street: '', num: '', tk: '', city: '', country: 'Ιταλία', contact: '', phone: '', email: '', maps_link: '', notes: '' }
 
-// ── Nominatim address autocomplete ────────────────────────────────
+// ── Google Places Autocomplete (μέσω /api/places proxy) ───────────
 function AddressAutocomplete({ onSelect }) {
-  const [query, setQuery]       = useState('')
-  const [results, setResults]   = useState([])
-  const [loading, setLoading]   = useState(false)
-  const [open, setOpen]         = useState(false)
-  const timerRef                = useRef(null)
-  const abortRef                = useRef(null)
+  const [query, setQuery]     = useState('')
+  const [results, setResults] = useState([])
+  const [loading, setLoading] = useState(false)
+  const [open, setOpen]       = useState(false)
+  const timerRef              = useRef(null)
+  const sessionToken          = useRef(Math.random().toString(36).slice(2))
 
   const search = useCallback((q) => {
     if (q.length < 3) { setResults([]); setOpen(false); return }
     clearTimeout(timerRef.current)
     timerRef.current = setTimeout(async () => {
       setLoading(true)
-      if (abortRef.current) abortRef.current.abort()
-      abortRef.current = new AbortController()
       try {
-        const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`
-        const res = await fetch(url, {
-          signal: abortRef.current.signal,
-          headers: { 'Accept-Language': 'el,it,en' }
-        })
+        const res = await fetch(`/api/places?type=autocomplete&input=${encodeURIComponent(q)}&sessiontoken=${sessionToken.current}`)
         const data = await res.json()
-        setResults(data)
-        setOpen(data.length > 0)
+        setResults(data.predictions || [])
+        setOpen((data.predictions || []).length > 0)
       } catch (e) {
-        if (e.name !== 'AbortError') setResults([])
+        setResults([])
       } finally {
         setLoading(false)
       }
-    }, 400)
+    }, 350)
   }, [])
 
-  function pick(item) {
-    const a = item.address || {}
-    // Χτίζουμε τα πεδία από Nominatim
-    const road   = a.road || a.pedestrian || a.footway || ''
-    const num    = a.house_number || ''
-    const tk     = a.postcode || ''
-    const city   = a.city || a.town || a.village || a.municipality || ''
-    const country = a.country || ''
-    onSelect({ street: road, num, tk, city, country, maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.display_name)}` })
-    setQuery(item.display_name)
+  async function pick(prediction) {
+    setQuery(prediction.description)
     setOpen(false)
+    setLoading(true)
+    try {
+      const res = await fetch(`/api/places?type=details&place_id=${prediction.place_id}&sessiontoken=${sessionToken.current}`)
+      const data = await res.json()
+      sessionToken.current = Math.random().toString(36).slice(2)
+
+      const comps = data.result?.address_components || []
+      const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.long_name || ''
+
+      onSelect({
+        street:    get('route'),
+        num:       get('street_number'),
+        tk:        get('postal_code'),
+        city:      get('locality', 'administrative_area_level_3', 'postal_town'),
+        country:   get('country'),
+        maps_link: data.result?.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}`
+      })
+    } catch (e) {
+      onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}` })
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
     <div className="col-span-2 relative">
-      <label className="block text-xs text-slate-400 mb-1">🔍 Αναζήτηση διεύθυνσης</label>
+      <label className="block text-xs text-slate-400 mb-1">🔍 Αναζήτηση διεύθυνσης (Google)</label>
       <div className="relative">
         <input
           value={query}
@@ -61,22 +69,21 @@ function AddressAutocomplete({ onSelect }) {
           placeholder="π.χ. Via Roma 10, Milano..."
           className="w-full bg-slate-700 border border-blue-500/60 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-400 pr-8"
         />
-        {loading && (
-          <span className="absolute right-3 top-2.5 text-slate-400 text-xs animate-pulse">⟳</span>
-        )}
+        {loading && <span className="absolute right-3 top-2.5 text-slate-400 text-xs animate-pulse">⟳</span>}
       </div>
       {open && (
         <div className="absolute z-50 mt-1 w-full bg-slate-800 border border-slate-600 rounded-xl shadow-2xl overflow-hidden">
-          {results.map((r, i) => (
-            <button key={i} type="button"
+          {results.map((r) => (
+            <button key={r.place_id} type="button"
               onMouseDown={() => pick(r)}
               className="w-full text-left px-3 py-2.5 text-sm text-white hover:bg-slate-700 border-b border-slate-700/50 last:border-0">
-              <span className="text-slate-300">{r.display_name}</span>
+              <span className="font-medium">{r.structured_formatting?.main_text}</span>
+              <span className="text-slate-400 text-xs ml-2">{r.structured_formatting?.secondary_text}</span>
             </button>
           ))}
         </div>
       )}
-      <p className="text-slate-600 text-xs mt-1">Πληκτρολόγησε διεύθυνση → επίλεξε από τη λίστα για αυτόματη συμπλήρωση</p>
+      <p className="text-slate-600 text-xs mt-1">Πληκτρολόγησε → επίλεξε για αυτόματη συμπλήρωση</p>
     </div>
   )
 }
