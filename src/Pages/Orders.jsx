@@ -631,13 +631,22 @@ export default function Orders() {
   }
 
   function openWhatsApp(o) {
-    const norm = p => (p || '').replace(/[-\s]/g, '').toUpperCase()
+    // Αφαίρεση κενών/παυλών + μετατροπή λατινικών γραμμάτων που μοιάζουν με ελληνικά
+    const norm = p => (p || '')
+      .replace(/[-\s]/g, '')
+      .toUpperCase()
+      .replace(/A/g, 'Α').replace(/B/g, 'Β').replace(/E/g, 'Ε')
+      .replace(/H/g, 'Η').replace(/I/g, 'Ι').replace(/K/g, 'Κ')
+      .replace(/M/g, 'Μ').replace(/N/g, 'Ν').replace(/O/g, 'Ο')
+      .replace(/P/g, 'Ρ').replace(/T/g, 'Τ').replace(/X/g, 'Χ')
+      .replace(/Y/g, 'Υ').replace(/Z/g, 'Ζ')
     const truck = trucks.find(t => norm(t.tr) === norm(o.truck))
     const firm = firms.find(f => f.name?.toLowerCase() === o.firm?.toLowerCase())
-    // Κανονικοποίηση τηλεφώνου: αφαίρεση μη-ψηφίων, μετατροπή 0030→30, +30→30
+    // Κανονικοποίηση τηλεφώνου σε διεθνή μορφή χωρίς +
     let phone = (truck?.phone || '').replace(/\D/g, '')
-    if (phone.startsWith('0030')) phone = phone.slice(2)   // 0030... → 30...
+    if (phone.startsWith('0030')) phone = phone.slice(2)    // 0030... → 30...
     else if (phone.startsWith('00')) phone = phone.slice(2) // 00X... → X...
+    else if (phone.startsWith('6') || phone.startsWith('2')) phone = '30' + phone // 69... → 3069...
     const addr = firm ? [firm.street, firm.num].filter(Boolean).join(' ') : ''
     const city = firm?.city || ''
     const country = firm?.country || ''
@@ -1161,28 +1170,16 @@ export default function Orders() {
             <p className="text-slate-400 text-sm text-center">
               {msgModal.phone ? `📞 ${msgModal.phone}` : '⚠️ Δεν βρέθηκε τηλέφωνο'}
             </p>
-            <div className="flex gap-3">
-              <button
-                onClick={() => {
-                  window.open(`https://wa.me/${msgModal.phone}?text=${encodeURIComponent(msgModal.msg)}`, '_blank')
-                  setMsgModal(null)
-                }}
-                className="flex-1 bg-green-600 hover:bg-green-500 text-white py-3 rounded-2xl font-bold text-sm flex flex-col items-center gap-1"
-              >
-                <span className="text-2xl">💬</span>
-                WhatsApp
-              </button>
-              <button
-                onClick={() => {
-                  window.open(`viber://chat?number=%2B${msgModal.phone}&text=${encodeURIComponent(msgModal.msg)}`, '_blank')
-                  setMsgModal(null)
-                }}
-                className="flex-1 bg-purple-600 hover:bg-purple-500 text-white py-3 rounded-2xl font-bold text-sm flex flex-col items-center gap-1"
-              >
-                <span className="text-2xl">📱</span>
-                Viber
-              </button>
-            </div>
+            <button
+              onClick={() => {
+                window.open(`https://wa.me/${msgModal.phone}?text=${encodeURIComponent(msgModal.msg)}`, '_blank')
+                setMsgModal(null)
+              }}
+              className="w-full bg-green-600 hover:bg-green-500 text-white py-3 rounded-2xl font-bold text-sm flex flex-col items-center gap-1"
+            >
+              <span className="text-2xl">💬</span>
+              Αποστολή WhatsApp
+            </button>
             <button onClick={() => setMsgModal(null)} className="w-full text-slate-400 hover:text-white text-sm py-2">
               Ακύρωση
             </button>
