@@ -67,7 +67,7 @@ function Autocomplete({ value, onChange, options, placeholder, className, inputR
 
 // ── Stats ─────────────────────────────────────────────────────────
 function StatsTab({ rows }) {
-  // rows εδώ = ΟΛΑ τα παραστατικά (ΤΠΥ + INV + ΠΕΚ)
+  // rows εδώ = ΟΛΑ τα παραστατικά (ΤΠΥ + INV + ΠΕΚ + ΦΟΡ)
   const [statMonth, setStatMonth] = useState('')
 
   const months = useMemo(() => {
@@ -80,24 +80,25 @@ function StatsTab({ rows }) {
     statMonth ? rows.filter(r => r.month_sort === statMonth) : rows
   , [rows, statMonth])
 
-  // Συνολικά έσοδα = ΤΠΥ + INV + ΠΕΚ (τα ΠΕΚ έχουν ήδη αρνητικό charge)
-  const totals = useMemo(() => ({
-    charge:  data.reduce((s, r) => s + (r.charge  || 0), 0),
-    freight: data.reduce((s, r) => s + (r.freight || 0), 0),
-    count:   data.length,
-    byType: {
-      tpy: data.filter(r => r.type === 'ΤΠΥ').reduce((s, r) => s + (r.charge || 0), 0),
-      inv: data.filter(r => r.type === 'INV').reduce((s, r) => s + (r.charge || 0), 0),
-      pek: data.filter(r => r.type === 'ΠΕΚ').reduce((s, r) => s + (r.charge || 0), 0),
-    }
-  }), [data])
-
-  const diff = totals.charge - totals.freight
-  const pct  = totals.charge ? ((diff / totals.charge) * 100).toFixed(1) : 0
+  // Τζίρος = ΤΠΥ + INV + ΠΕΚ (τα ΠΕΚ είναι ήδη αρνητικά)
+  // Κόστος = ΦΟΡ (φορτωτικές)
+  // Κέρδος = Τζίρος - Κόστος
+  const totals = useMemo(() => {
+    const invoiceRows = data.filter(r => r.type !== 'ΦΟΡ')
+    const forRows     = data.filter(r => r.type === 'ΦΟΡ')
+    const tpy = invoiceRows.filter(r => r.type === 'ΤΠΥ').reduce((s, r) => s + (r.charge || 0), 0)
+    const inv = invoiceRows.filter(r => r.type === 'INV').reduce((s, r) => s + (r.charge || 0), 0)
+    const pek = invoiceRows.filter(r => r.type === 'ΠΕΚ').reduce((s, r) => s + (r.charge || 0), 0)
+    const tziros = tpy + inv + pek
+    const kostos = forRows.reduce((s, r) => s + (r.charge || 0), 0)
+    const kerdos = tziros - kostos
+    const margin = tziros ? ((kerdos / tziros) * 100).toFixed(1) : 0
+    return { tpy, inv, pek, tziros, kostos, kerdos, margin, count: invoiceRows.length, forCount: forRows.length }
+  }, [data])
 
   const byClient = useMemo(() => {
     const map = {}
-    data.forEach(r => {
+    data.filter(r => r.type !== 'ΦΟΡ').forEach(r => {
       const k = r.client || '—'
       if (!map[k]) map[k] = { charge: 0, freight: 0, count: 0 }
       map[k].charge  += r.charge  || 0
@@ -109,7 +110,7 @@ function StatsTab({ rows }) {
 
   const byTruck = useMemo(() => {
     const map = {}
-    data.forEach(r => {
+    data.filter(r => r.type !== 'ΦΟΡ').forEach(r => {
       const k = r.truck || '—'
       if (!map[k]) map[k] = { charge: 0, freight: 0, count: 0 }
       map[k].charge  += r.charge  || 0
@@ -121,7 +122,7 @@ function StatsTab({ rows }) {
 
   const byMonth = useMemo(() => {
     const map = {}
-    rows.forEach(r => {
+    rows.filter(r => r.type !== 'ΦΟΡ').forEach(r => {
       const k = r.month_sort || '—'
       if (!map[k]) map[k] = { label: r.month || k, charge: 0, freight: 0, count: 0 }
       map[k].charge  += r.charge  || 0
@@ -144,20 +145,76 @@ function StatsTab({ rows }) {
           <option value="">Όλοι οι μήνες</option>
           {months.map(([sort, label]) => <option key={sort} value={sort}>{label}</option>)}
         </select>
-        <span className="text-slate-500 text-sm">{data.length} εγγραφές</span>
+        <span className="text-slate-500 text-sm">{totals.count} παραστατικά · {totals.forCount} φορτωτικές</span>
       </div>
 
+      {/* Κύρια tiles: Τζίρος / Κόστος / Κέρδος / Margin */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3">
+          <p className="text-slate-400 text-xs font-medium uppercase tracking-wide mb-1">Τζίρος</p>
+          <p className="text-xl font-bold font-mono text-white">{fmt(totals.tziros)}</p>
+          <p className="text-slate-500 text-xs mt-0.5">ΤΠΥ {fmt(totals.tpy)} | INV {fmt(totals.inv)} | ΠΕΚ {fmt(totals.pek)}</p>
+        </div>
+        <div className="bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3">
+          <p className="text-slate-400 text-xs font-medium uppercase tracking-wide mb-1">Κόστος</p>
+          <p className="text-xl font-bold font-mono text-orange-300">{fmt(totals.kostos)}</p>
+          <p className="text-slate-500 text-xs mt-0.5">φορτωτικές ({totals.forCount})</p>
+        </div>
+        <div className="bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3">
+          <p className="text-slate-400 text-xs font-medium uppercase tracking-wide mb-1">Κέρδος</p>
+          <p className={`text-xl font-bold font-mono ${totals.kerdos >= 0 ? 'text-green-400' : 'text-red-400'}`}>{fmtSign(totals.kerdos)}</p>
+          <p className="text-slate-500 text-xs mt-0.5">Τζίρος - Κόστος</p>
+        </div>
+        <div className="bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3">
+          <p className="text-slate-400 text-xs font-medium uppercase tracking-wide mb-1">Margin</p>
+          <p className={`text-xl font-bold font-mono ${Number(totals.margin) >= 0 ? 'text-blue-300' : 'text-red-400'}`}>{totals.margin}%</p>
+          <p className="text-slate-500 text-xs mt-0.5">Κέρδος / Τζίρος</p>
+        </div>
+      </div>
+
+      {/* Έσοδα δευτερεύον row */}
+      <div className="grid grid-cols-1 gap-3">
+        <div className="bg-slate-800/50 border border-slate-700 rounded-xl px-4 py-2.5 flex items-center gap-6 text-sm">
+          <span className="text-slate-400">Έσοδα:</span>
+          <span className="text-indigo-300 font-mono">ΤΠΥ {fmt(totals.tpy)}</span>
+          <span className="text-blue-300 font-mono">INV {fmt(totals.inv)}</span>
+          <span className="text-rose-400 font-mono">ΠΕΚ {fmt(totals.pek)}</span>
+          <span className="text-slate-500">→</span>
+          <span className="text-white font-mono font-semibold">{fmt(totals.tziros)}</span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {[
-          { label: 'Καθαρά Έσοδα', value: fmt(totals.charge), color: 'text-white', sub: `ΤΠΥ ${fmt(totals.byType.tpy)} | INV ${fmt(totals.byType.inv)} | ΠΕΚ ${fmt(totals.byType.pek)}` },
-          { label: 'Φορτωτικές', value: fmt(totals.freight), color: 'text-blue-300', sub: 'ευρώ' },
-          { label: 'Διαφορά', value: fmtSign(diff), color: diff >= 0 ? 'text-green-400' : 'text-red-400', sub: `${pct}% margin` },
-          { label: 'Παραστατικά', value: totals.count, color: 'text-white', sub: 'εγγραφές' },
-        ].map(c => (
-          <div key={c.label} className="bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3">
-            <p className="text-slate-400 text-xs font-medium uppercase tracking-wide mb-1">{c.label}</p>
-            <p className={`text-xl font-bold font-mono ${c.color}`}>{c.value}</p>
-            <p className="text-slate-500 text-xs mt-0.5">{c.sub}</p>
+          { title: 'Ανά Πελάτη', data: byClient, keyLabel: 'Πελάτης', mono: false },
+          { title: 'Ανά Φορτηγό', data: byTruck, keyLabel: 'Πινακίδα', mono: true },
+        ].map(({ title, data: tdata, keyLabel, mono }) => (
+          <div key={title} className="bg-slate-800 border border-slate-600 rounded-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-700">
+              <h3 className="text-white font-semibold text-sm">{title}</h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-slate-400 border-b border-slate-700">
+                    <th className="px-3 py-2 text-left">{keyLabel}</th>
+                    <th className="px-3 py-2 text-right">Χρέωση</th>
+                    <th className="px-3 py-2 text-right">Φορτ/κές</th>
+                    <th className="px-3 py-2 text-right w-10">Τμχ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tdata.map(([name, v]) => (
+                    <tr key={name} className="border-t border-slate-700/50 hover:bg-slate-700/30">
+                      <td className={`px-3 py-1.5 text-white font-medium truncate max-w-[130px] ${mono ? 'font-mono text-xs' : ''}`}>{name}</td>
+                      <td className="px-3 py-1.5 text-right font-mono text-white">{fmt(v.charge)}</td>
+                      <td className="px-3 py-1.5 text-right font-mono text-blue-300">{fmt(v.freight)}</td>
+                      <td className="px-3 py-1.5 text-right text-slate-400">{v.count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         ))}
       </div>
@@ -422,7 +479,7 @@ export default function Invoices() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [rows, setRows]           = useState([])
   const [loading, setLoading]     = useState(true)
-  const [docType, setDocType]     = useState('ΤΠΥ') // 'ΤΠΥ' | 'INV' | 'ΠΕΚ'
+  const [docType, setDocType]     = useState('ΤΠΥ') // 'ΤΠΥ' | 'INV' | 'ΠΕΚ' | 'ΦΟΡ'
   const [syncing, setSyncing]     = useState(false)
   const [syncDone, setSyncDone]   = useState(null)
   const [activeTab, setActiveTab] = useState('list')
@@ -625,16 +682,85 @@ export default function Invoices() {
       // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 15 γραμμές
       let headerRowIdx = -1
       let isLogisticsFormat = false
+      let isFreightFormat = false
       for (let i = 0; i < Math.min(data.length, 15); i++) {
         const row = (data[i] || []).map(c => String(c || '').trim())
         if (row.some(c => c.includes('Παραστατικ'))) {
-          headerRowIdx = i; isLogisticsFormat = true
+          headerRowIdx = i
+          // FORMAT C: φορτωτικές — 7 στήλες, χωρίς "μεταφορικ" (πινακίδα φορτηγού)
+          const hasVehicle = row.some(h => h.toLowerCase().includes('μεταφορικ'))
+          if (!hasVehicle && row.length <= 9) {
+            isFreightFormat = true
+            isLogisticsFormat = false
+          } else {
+            isLogisticsFormat = true
+            isFreightFormat = false
+          }
           break
         }
         if (row.some(c => c === 'doc_num')) {
           headerRowIdx = i; isLogisticsFormat = false
           break
         }
+      }
+
+      // ── FORMAT C: Φορτωτικές (φ.xlsx) ──
+      // Στήλες: A/A, Ημερ/νία, Επωνυμία, Παραστατικό, Καθαρή αξία, Αξία Φ.Π.Α., Συνολ.αξία
+      if (isFreightFormat && headerRowIdx >= 0) {
+        const headers = data[headerRowIdx].map(c => String(c || '').trim())
+        const iAA     = headers.findIndex(h => h === 'A/A')
+        const iDate   = headers.findIndex(h => h.startsWith('Ημερ'))
+        const iClient = headers.findIndex(h => h.includes('Επωνυμ'))
+        const iInv    = headers.findIndex(h => h.includes('Παραστατικ'))
+        const iNet    = headers.findIndex(h => h.includes('Καθαρ'))
+
+        for (let i = headerRowIdx + 1; i < data.length; i++) {
+          const row = data[i]
+          const aaVal = row[iAA] != null ? Number(row[iAA]) : NaN
+          if (isNaN(aaVal) || aaVal <= 0) continue
+
+          // Ημερομηνία
+          let month = '', monthSort = ''
+          const dateRaw = iDate >= 0 ? row[iDate] : null
+          if (dateRaw) {
+            let d = null
+            if (typeof dateRaw === 'number') {
+              d = new Date(Math.round((dateRaw - 25569) * 86400 * 1000))
+            } else if (typeof dateRaw === 'string') {
+              // "2026-12-04 00:00:00" ή "2026-12-04"
+              const dm = dateRaw.match(/(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/)
+              if (dm) d = new Date(parseInt(dm[1]), parseInt(dm[2])-1, parseInt(dm[3]))
+            } else if (dateRaw instanceof Date) {
+              d = dateRaw
+            }
+            if (d && !isNaN(d)) {
+              const mIdx = d.getMonth()
+              const yr   = d.getFullYear()
+              monthSort  = `${yr}-${String(mIdx + 1).padStart(2, '0')}`
+              month      = `${MONTHS_ORDER[mIdx]} ${yr}`
+            }
+          }
+          if (!monthSort) continue
+
+          const docNum = iInv >= 0 && row[iInv] != null ? Math.round(Number(row[iInv])) : 0
+          if (!docNum) continue
+
+          const netRaw = iNet >= 0 ? row[iNet] : null
+          const net = netRaw != null ? parseFloat(String(netRaw).replace(',', '.')) : null
+
+          allParsed.push({
+            doc_num:    docNum,
+            month,
+            month_sort: monthSort,
+            type:       'ΦΟΡ',
+            client:     iClient >= 0 && row[iClient] ? String(row[iClient]).trim() : null,
+            truck:      null,
+            charge:     net,
+            freight:    null,
+            note:       null,
+          })
+        }
+        continue // επόμενο sheet
       }
 
       // ── FORMAT Α: Αρχείο λογιστικής (Ημερ/νία, Παραστατικό, Επωνυμία…) ──
@@ -768,11 +894,20 @@ export default function Invoices() {
       const [ms, tp] = key.split('|')
       const { data: existing } = await supabase.from('invoices').select('doc_num').eq('month_sort', ms).eq('type', tp)
       const existingSet = new Set((existing || []).map(r => r.doc_num))
-      for (const row of grows) {
-        if (existingSet.has(row.doc_num)) { skipped++; continue }
-        const { error } = await supabase.from('invoices').insert([row])
-        if (error) skipped++
-        else { inserted++; existingSet.add(row.doc_num) }
+
+      // Φίλτραρε duplicates
+      const toInsert = grows.filter(row => {
+        if (existingSet.has(row.doc_num)) { skipped++; return false }
+        return true
+      })
+
+      // Batch insert ανά 400
+      const BATCH = 400
+      for (let i = 0; i < toInsert.length; i += BATCH) {
+        const chunk = toInsert.slice(i, i + BATCH)
+        const { error } = await supabase.from('invoices').insert(chunk)
+        if (error) skipped += chunk.length
+        else inserted += chunk.length
       }
     }
     setImporting(false)
@@ -876,13 +1011,14 @@ export default function Invoices() {
         </div>
       )}
 
-      {/* ΤΠΥ / INV / ΠΕΚ + tabs σε μία γραμμή */}
+      {/* ΤΠΥ / INV / ΠΕΚ / ΦΟΡ + tabs σε μία γραμμή */}
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex gap-1 bg-slate-800 rounded-xl p-1">
           {[
             { t: 'ΤΠΥ', color: 'bg-indigo-600' },
             { t: 'INV', color: 'bg-blue-600' },
             { t: 'ΠΕΚ', color: 'bg-rose-700' },
+            { t: 'ΦΟΡ', color: 'bg-orange-600' },
           ].map(({ t, color }) => (
             <button key={t}
               onClick={() => { setDocType(t); clearFilters() }}
@@ -992,7 +1128,7 @@ export default function Invoices() {
             {importRows.length > 0 && !importDone && (
               <div className="bg-slate-700/50 rounded-xl p-3 space-y-2">
                 {/* ομαδοποίηση preview ανά τύπο */}
-                {['ΤΠΥ', 'INV', 'ΠΕΚ'].map(t => {
+                {['ΤΠΥ', 'INV', 'ΠΕΚ', 'ΦΟΡ'].map(t => {
                   const trows = importRows.filter(r => r.type === t)
                   if (!trows.length) return null
                   return (
