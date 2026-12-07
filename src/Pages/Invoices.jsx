@@ -573,15 +573,15 @@ export default function Invoices() {
       const ws   = wb.Sheets[sheetName]
       const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, dateNF: 'yyyy-mm-dd' })
 
-      // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 10 γραμμές
+      // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 15 γραμμές
       let headerRowIdx = -1
       let isLogisticsFormat = false
-      for (let i = 0; i < Math.min(data.length, 10); i++) {
-        const row = data[i].map(c => String(c || '').trim())
+      for (let i = 0; i < Math.min(data.length, 15); i++) {
+        const row = (data[i] || []).map(c => String(c || '').trim())
         if (row.some(c => c.includes('Παραστατικ'))) {
           headerRowIdx = i; isLogisticsFormat = true; break
         }
-        if (row.includes('doc_num')) {
+        if (row.some(c => c === 'doc_num')) {
           headerRowIdx = i; isLogisticsFormat = false; break
         }
       }
