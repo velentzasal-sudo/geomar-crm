@@ -603,6 +603,8 @@ export default function Invoices() {
         const iTruck  = headers.findIndex(h => h.includes('μεταφορικ'))
         const iNet    = headers.findIndex(h => h.includes('Καθαρ'))
 
+        console.log('[Import] iAA:', iAA, 'iDate:', iDate, 'iInv:', iInv, 'iClient:', iClient, 'iTruck:', iTruck, 'iNet:', iNet)
+        console.log('[Import] Sample row 6:', data[headerRowIdx + 1])
         for (let i = headerRowIdx + 1; i < data.length; i++) {
           const row = data[i]
           // A/A μπορεί να είναι string ή number
