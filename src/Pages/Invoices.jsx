@@ -65,6 +65,49 @@ function Autocomplete({ value, onChange, options, placeholder, className, inputR
   )
 }
 
+// ── Collapsible Stat Table ────────────────────────────────────────
+function CollapsibleStatTable({ title, data, keyLabel, mono, fmt }) {
+  const [open, setOpen] = useState(false)
+  const total = data.reduce((s, [, v]) => s + v.charge, 0)
+  return (
+    <div className="bg-slate-800 border border-slate-600 rounded-2xl overflow-hidden">
+      <button
+        onClick={() => setOpen(o => !o)}
+        className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-700/50 transition-colors"
+      >
+        <div className="flex items-center gap-2">
+          <span className={`text-sm transition-transform duration-200 ${open ? '' : '-rotate-90'}`}>▾</span>
+          <span className="text-white font-semibold text-sm">{title}</span>
+          <span className="text-slate-500 text-xs">({data.length})</span>
+        </div>
+        <span className="text-white font-mono text-sm">{fmt(total)}</span>
+      </button>
+      {open && (
+        <div className="overflow-x-auto border-t border-slate-700">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-slate-400 border-b border-slate-700 bg-slate-800">
+                <th className="px-3 py-2 text-left">{keyLabel}</th>
+                <th className="px-3 py-2 text-right">Χρέωση</th>
+                <th className="px-3 py-2 text-right w-10">Τμχ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.map(([name, v]) => (
+                <tr key={name} className="border-t border-slate-700/50 hover:bg-slate-700/30">
+                  <td className={`px-3 py-1.5 text-white font-medium truncate max-w-[200px] ${mono ? 'font-mono' : ''}`}>{name}</td>
+                  <td className="px-3 py-1.5 text-right font-mono text-white">{fmt(v.charge)}</td>
+                  <td className="px-3 py-1.5 text-right text-slate-400">{v.count}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Stats ─────────────────────────────────────────────────────────
 function StatsTab({ rows }) {
   // rows εδώ = ΟΛΑ τα παραστατικά (ΤΠΥ + INV + ΠΕΚ + ΦΟΡ)
@@ -184,75 +227,8 @@ function StatsTab({ rows }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[
-          { title: 'Ανά Πελάτη', data: byClient, keyLabel: 'Πελάτης', mono: false },
-          { title: 'Ανά Φορτηγό', data: byTruck, keyLabel: 'Πινακίδα', mono: true },
-        ].map(({ title, data: tdata, keyLabel, mono }) => (
-          <div key={title} className="bg-slate-800 border border-slate-600 rounded-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-700">
-              <h3 className="text-white font-semibold text-sm">{title}</h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-slate-400 border-b border-slate-700">
-                    <th className="px-3 py-2 text-left">{keyLabel}</th>
-                    <th className="px-3 py-2 text-right">Χρέωση</th>
-                    <th className="px-3 py-2 text-right">Φορτ/κές</th>
-                    <th className="px-3 py-2 text-right w-10">Τμχ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tdata.map(([name, v]) => (
-                    <tr key={name} className="border-t border-slate-700/50 hover:bg-slate-700/30">
-                      <td className={`px-3 py-1.5 text-white font-medium truncate max-w-[130px] ${mono ? 'font-mono text-xs' : ''}`}>{name}</td>
-                      <td className="px-3 py-1.5 text-right font-mono text-white">{fmt(v.charge)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono text-blue-300">{fmt(v.freight)}</td>
-                      <td className="px-3 py-1.5 text-right text-slate-400">{v.count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[
-          { title: 'Ανά Πελάτη', data: byClient, keyLabel: 'Πελάτης', mono: false },
-          { title: 'Ανά Φορτηγό', data: byTruck, keyLabel: 'Πινακίδα', mono: true },
-        ].map(({ title, data: tdata, keyLabel, mono }) => (
-          <div key={title} className="bg-slate-800 border border-slate-600 rounded-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-700">
-              <h3 className="text-white font-semibold text-sm">{title}</h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-slate-400 border-b border-slate-700">
-                    <th className="px-3 py-2 text-left">{keyLabel}</th>
-                    <th className="px-3 py-2 text-right">Χρέωση</th>
-                    <th className="px-3 py-2 text-right">Φορτ/κές</th>
-                    <th className="px-3 py-2 text-right w-10">Τμχ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tdata.map(([name, v]) => (
-                    <tr key={name} className="border-t border-slate-700/50 hover:bg-slate-700/30">
-                      <td className={`px-3 py-1.5 text-white font-medium truncate max-w-[130px] ${mono ? 'font-mono text-xs' : ''}`}>{name}</td>
-                      <td className="px-3 py-1.5 text-right font-mono text-white">{fmt(v.charge)}</td>
-                      <td className="px-3 py-1.5 text-right font-mono text-blue-300">{fmt(v.freight)}</td>
-                      <td className="px-3 py-1.5 text-right text-slate-400">{v.count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ))}
-      </div>
+      <CollapsibleStatTable title="Ανά Πελάτη" data={byClient} keyLabel="Πελάτης" mono={false} fmt={fmt} />
+      <CollapsibleStatTable title="Ανά Φορτηγό" data={byTruck} keyLabel="Πινακίδα" mono={true} fmt={fmt} />
 
       {!statMonth && (
         <div className="bg-slate-800 border border-slate-600 rounded-2xl overflow-hidden">
@@ -647,8 +623,8 @@ export default function Invoices() {
   async function handleSync() {
     setSyncing(true); setSyncDone(null)
     // Μοναδικοί πελάτες από invoices
-    const uniqueClients = [...new Set(rows.map(r => r.client).filter(Boolean))]
-    const uniqueTrucks  = [...new Set(rows.map(r => r.truck).filter(Boolean))]
+    const uniqueClients = [...new Set(rows.map(r => r.client).filter(Boolean).map(s => s.trim()))]
+    const uniqueTrucks  = [...new Set(rows.map(r => r.truck).filter(Boolean).map(s => s.trim().toUpperCase().replace(/\s+/g, ' ')))]
 
     // Υπάρχοντες
     const { data: existClients } = await supabase.from('clients').select('name')
