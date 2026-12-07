@@ -9,9 +9,9 @@ export default async function handler(req, res) {
 
   let url
   if (type === 'autocomplete') {
-    url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(input || '')}&types=address&sessiontoken=${sessiontoken || ''}&key=${GOOGLE_API_KEY}`
+    url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(input || '')}&sessiontoken=${sessiontoken || ''}&key=${GOOGLE_API_KEY}`
   } else if (type === 'details') {
-    url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${place_id}&fields=address_components,url&sessiontoken=${sessiontoken || ''}&key=${GOOGLE_API_KEY}`
+    url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${place_id}&fields=name,address_components,url&sessiontoken=${sessiontoken || ''}&key=${GOOGLE_API_KEY}`
   } else {
     return res.status(400).json({ error: 'Invalid type' })
   }
