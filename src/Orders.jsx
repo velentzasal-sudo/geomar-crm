@@ -223,6 +223,57 @@ function GroupedOrders({ orders, onEdit, onDelete, onCycleStatus, onWhatsApp, on
   )
 }
 
+// ── Parse order text ──────────────────────────────────────────────
+function parseOrderText(text) {
+  const result = {}
+
+  // Ημερομηνίες DD/MM/YY ή DD/MM/YYYY
+  const dateMatches = [...text.matchAll(/(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})/g)]
+  if (dateMatches.length > 0) {
+    const [, d, m, y] = dateMatches[0]
+    const year = y.length === 2 ? '20' + y : y
+    result.load_date = `${year}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`
+  }
+  if (dateMatches.length > 1) {
+    const [, d, m, y] = dateMatches[1]
+    const year = y.length === 2 ? '20' + y : y
+    result.delivery_date = `${year}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`
+  }
+
+  // Παλέτες
+  const palMatch = text.match(/(\d+)\s*(βιομηχανικ[ήε][ς]?\s*)?παλ[έε]τ/i)
+  if (palMatch) result.qty = palMatch[1]
+
+  // Βάρος kg
+  const wgtMatch = text.match(/([\d.,]+)\s*κιλ[άα]/i)
+  if (wgtMatch) result.wgt = wgtMatch[1].replace(/\./g,'').replace(',','.')
+
+  // Τιμή €
+  const priceMatch = text.match(/([\d.,]+)\s*€|€\s*([\d.,]+)/)
+  if (priceMatch) {
+    const raw = (priceMatch[1] || priceMatch[2]).replace(/\./g,'').replace(',','.')
+    result.price = raw
+  }
+
+  // Φίρμα — μετά από "εταιρεία", "από" κλπ
+  const firmMatch = text.match(/εταιρε[ίι]α\s+([A-ZΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ][A-Za-zΑ-Ωα-ω\s\-]+?)[\s\n:,]/i)
+    || text.match(/από\s+(?:την\s+)?([A-ZΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ][A-Za-zΑ-Ωα-ω\s\-]+?)\s*[:.\n]/i)
+  if (firmMatch) result.firm = firmMatch[1].trim()
+
+  // Παραλήπτης — μετά από διεύθυνση
+  const recipMatch = text.match(/(?:αποθ[ήη]κ[εη][ς]?|παραλ[ήη]πτ[ηη][ς]?)[:\s]+([^\n,]{3,50})/i)
+  if (recipMatch) result.recip = recipMatch[1].trim()
+
+  // Τύπος παλέτας
+  if (text.match(/βιομηχανικ/i)) result.pal = 'B'
+  else if (text.match(/μισ[ήη]/i)) result.pal = 'P'
+
+  // Σημειώσεις
+  result.notes = text.trim().substring(0, 300)
+
+  return result
+}
+
 export default function Orders() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [orders, setOrders] = useState([])
@@ -233,6 +284,9 @@ export default function Orders() {
   const [invoiceCounts, setInvoiceCounts] = useState({}) // order_num → count
   const [showModal, setShowModal] = useState(false)
   const [editing, setEditing] = useState(null)
+  const [msgModal, setMsgModal] = useState(null) // { phone, msg }
+  const [showParseModal, setShowParseModal] = useState(false)
+  const [parseText, setParseText] = useState('')
   const [form, setForm] = useState(EMPTY)
   const [search, setSearch] = useState('')
   const [filterStatus, setFilterStatus] = useState('all')
@@ -577,9 +631,17 @@ export default function Orders() {
   }
 
   function openWhatsApp(o) {
-    const truck = trucks.find(t => t.tr === o.truck)
+    const norm = p => (p || '').replace(/[-\s]/g, '').toUpperCase()
+    console.log('openWhatsApp trucks:', trucks.length, 'o.truck:', o.truck)
+    const truck = trucks.find(t => {
+      const match = norm(t.tr) === norm(o.truck)
+      console.log('  compare:', norm(t.tr), '===', norm(o.truck), '->', match)
+      return match
+    })
+    console.log('found truck:', truck)
     const firm = firms.find(f => f.name?.toLowerCase() === o.firm?.toLowerCase())
     const phone = truck?.phone?.replace(/\D/g, '') || ''
+    console.log('phone:', phone)
     const addr = firm ? [firm.street, firm.num].filter(Boolean).join(' ') : ''
     const city = firm?.city || ''
     const country = firm?.country || ''
@@ -603,10 +665,7 @@ export default function Orders() {
       o.wgt ? '⚖️ *Βάρος:* ' + o.wgt + ' kg' : null,
       o.tmp ? '🌡 *Θερμοκρασία:* ' + o.tmp + '°C' : null,
     ].filter(Boolean).join('\n')
-    const url = phone
-      ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/?text=${encodeURIComponent(msg)}`
-    window.open(url, '_blank')
+    setMsgModal({ phone, msg })
   }
 
   // LDM per truck (for active non-Delivered orders)
@@ -658,6 +717,10 @@ export default function Orders() {
             className={`px-4 py-2 rounded-xl text-sm font-medium border transition-colors ${showDispatch ? 'bg-orange-600 border-orange-500 text-white' : 'bg-slate-800 border-slate-600 text-slate-400 hover:text-white'}`}
           >
             🗂 Dispatch {showDispatch ? '▲' : '▼'}
+          </button>
+          <button onClick={() => { setParseText(''); setShowParseModal(true) }}
+            className="bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-white px-4 py-2 rounded-xl font-medium text-sm">
+            📋 Από κείμενο
           </button>
           <button onClick={openNew} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl font-medium text-sm">
             + Νέα Παραγγελία
@@ -846,6 +909,47 @@ export default function Orders() {
           STATUS_COLORS={STATUS_COLORS}
           TLDM={TLDM}
         />
+      )}
+
+      {/* ── Parse Modal ── */}
+      {showParseModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-slate-800 rounded-3xl border border-slate-700 w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-white text-lg font-bold">📋 Παραγγελία από κείμενο</h2>
+              <button onClick={() => setShowParseModal(false)} className="text-slate-400 hover:text-white text-xl">✕</button>
+            </div>
+            <p className="text-slate-400 text-xs">Επικόλλησε το email ή μήνυμα — θα εξαγάγω αυτόματα ημερομηνίες, παλέτες, βάρος και τιμή.</p>
+            <textarea
+              value={parseText}
+              onChange={e => setParseText(e.target.value)}
+              rows={8}
+              placeholder="Επικόλλησε εδώ το κείμενο της παραγγελίας..."
+              className="w-full bg-slate-700 border border-slate-600 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 resize-none"
+              autoFocus
+            />
+            <div className="flex gap-3">
+              <button onClick={() => setShowParseModal(false)}
+                className="flex-1 bg-slate-700 hover:bg-slate-600 text-white py-2 rounded-xl text-sm">
+                Ακύρωση
+              </button>
+              <button
+                onClick={() => {
+                  if (!parseText.trim()) return
+                  const parsed = parseOrderText(parseText)
+                  const maxNum = orders.reduce((m, o) => Math.max(m, o.order_num || 0), 0)
+                  setForm({ ...EMPTY, order_num: maxNum + 1, ...parsed })
+                  setEditing(null)
+                  setErrors({})
+                  setShowParseModal(false)
+                  setShowModal(true)
+                }}
+                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-xl text-sm font-medium">
+                🔍 Ανάλυση & Άνοιγμα
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showModal && (
@@ -1049,6 +1153,43 @@ export default function Orders() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── WhatsApp / Viber Modal ── */}
+      {msgModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-slate-800 rounded-3xl border border-slate-700 w-full max-w-sm p-6 space-y-4">
+            <h2 className="text-white text-lg font-bold text-center">📲 Αποστολή μηνύματος</h2>
+            <p className="text-slate-400 text-sm text-center">
+              {msgModal.phone ? `📞 ${msgModal.phone}` : '⚠️ Δεν βρέθηκε τηλέφωνο'}
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => {
+                  window.open(`https://wa.me/${msgModal.phone}?text=${encodeURIComponent(msgModal.msg)}`, '_blank')
+                  setMsgModal(null)
+                }}
+                className="flex-1 bg-green-600 hover:bg-green-500 text-white py-3 rounded-2xl font-bold text-sm flex flex-col items-center gap-1"
+              >
+                <span className="text-2xl">💬</span>
+                WhatsApp
+              </button>
+              <button
+                onClick={() => {
+                  window.open(`viber://chat?number=%2B${msgModal.phone}&text=${encodeURIComponent(msgModal.msg)}`, '_blank')
+                  setMsgModal(null)
+                }}
+                className="flex-1 bg-purple-600 hover:bg-purple-500 text-white py-3 rounded-2xl font-bold text-sm flex flex-col items-center gap-1"
+              >
+                <span className="text-2xl">📱</span>
+                Viber
+              </button>
+            </div>
+            <button onClick={() => setMsgModal(null)} className="w-full text-slate-400 hover:text-white text-sm py-2">
+              Ακύρωση
+            </button>
           </div>
         </div>
       )}
