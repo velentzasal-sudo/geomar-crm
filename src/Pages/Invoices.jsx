@@ -571,7 +571,17 @@ export default function Invoices() {
 
     for (const sheetName of wb.SheetNames) {
       const ws   = wb.Sheets[sheetName]
-      const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, dateNF: 'yyyy-mm-dd', defval: '' })
+      // Διαβάζουμε cell-by-cell για να αποφύγουμε πρόβλημα με merged cells
+      const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1')
+      const data = []
+      for (let r = range.s.r; r <= range.e.r; r++) {
+        const row = []
+        for (let c = range.s.c; c <= range.e.c; c++) {
+          const cell = ws[XLSX.utils.encode_cell({ r, c })]
+          row.push(cell ? cell.v : null)
+        }
+        data.push(row)
+      }
 
       // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 15 γραμμές
       let headerRowIdx = -1
@@ -621,7 +631,10 @@ export default function Invoices() {
           const dateRaw = iDate >= 0 ? row[iDate] : null
           if (dateRaw) {
             let d = null
-            if (typeof dateRaw === 'string') {
+            if (typeof dateRaw === 'number') {
+              // Excel serial date → JS Date
+              d = new Date(Math.round((dateRaw - 25569) * 86400 * 1000))
+            } else if (typeof dateRaw === 'string') {
               const dm = dateRaw.match(/(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/)
               if (dm) d = new Date(parseInt(dm[3]), parseInt(dm[2])-1, parseInt(dm[1]))
               else {
