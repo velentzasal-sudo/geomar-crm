@@ -446,12 +446,12 @@ export default function Invoices() {
     const [{ data: inv }, { data: clients }, { data: trucks }] = await Promise.all([
       supabase.from('invoices').select('*').order('month_sort', { ascending: false }).order('doc_num', { ascending: true }),
       supabase.from('clients').select('name').order('name'),
-      supabase.from('trucks').select('plate').order('plate'),
+      supabase.from('trucks').select('tr').order('tr'),
     ])
     const invRows = inv || []
     setRows(invRows)
     setClientOptions((clients || []).map(c => c.name).filter(Boolean))
-    setTruckOptions((trucks || []).map(t => t.plate).filter(Boolean))
+    setTruckOptions((trucks || []).map(t => t.tr).filter(Boolean))
     setLoading(false)
     // Auto-open από παραγγελία
     if (searchParams.get('new_invoice') === '1') {
@@ -576,15 +576,22 @@ export default function Invoices() {
       // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 15 γραμμές
       let headerRowIdx = -1
       let isLogisticsFormat = false
+      console.log('[Import] Sheet:', sheetName, '| Rows:', data.length)
       for (let i = 0; i < Math.min(data.length, 15); i++) {
         const row = (data[i] || []).map(c => String(c || '').trim())
+        console.log(`[Import] Row ${i}:`, row.slice(0, 5))
         if (row.some(c => c.includes('Παραστατικ'))) {
-          headerRowIdx = i; isLogisticsFormat = true; break
+          headerRowIdx = i; isLogisticsFormat = true
+          console.log('[Import] → Logistics format, header at row', i)
+          break
         }
         if (row.some(c => c === 'doc_num')) {
-          headerRowIdx = i; isLogisticsFormat = false; break
+          headerRowIdx = i; isLogisticsFormat = false
+          console.log('[Import] → CRM format, header at row', i)
+          break
         }
       }
+      console.log('[Import] isLogisticsFormat:', isLogisticsFormat, '| headerRowIdx:', headerRowIdx)
 
       // ── FORMAT Α: Αρχείο λογιστικής (Ημερ/νία, Παραστατικό, Επωνυμία…) ──
       if (isLogisticsFormat && headerRowIdx >= 0) {
