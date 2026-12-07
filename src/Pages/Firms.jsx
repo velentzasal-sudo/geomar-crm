@@ -1,7 +1,85 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef, useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 
 const EMPTY = { name: '', street: '', num: '', tk: '', city: '', country: 'Ιταλία', contact: '', phone: '', email: '', maps_link: '', notes: '' }
+
+// ── Nominatim address autocomplete ────────────────────────────────
+function AddressAutocomplete({ onSelect }) {
+  const [query, setQuery]       = useState('')
+  const [results, setResults]   = useState([])
+  const [loading, setLoading]   = useState(false)
+  const [open, setOpen]         = useState(false)
+  const timerRef                = useRef(null)
+  const abortRef                = useRef(null)
+
+  const search = useCallback((q) => {
+    if (q.length < 3) { setResults([]); setOpen(false); return }
+    clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(async () => {
+      setLoading(true)
+      if (abortRef.current) abortRef.current.abort()
+      abortRef.current = new AbortController()
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`
+        const res = await fetch(url, {
+          signal: abortRef.current.signal,
+          headers: { 'Accept-Language': 'el,it,en' }
+        })
+        const data = await res.json()
+        setResults(data)
+        setOpen(data.length > 0)
+      } catch (e) {
+        if (e.name !== 'AbortError') setResults([])
+      } finally {
+        setLoading(false)
+      }
+    }, 400)
+  }, [])
+
+  function pick(item) {
+    const a = item.address || {}
+    // Χτίζουμε τα πεδία από Nominatim
+    const road   = a.road || a.pedestrian || a.footway || ''
+    const num    = a.house_number || ''
+    const tk     = a.postcode || ''
+    const city   = a.city || a.town || a.village || a.municipality || ''
+    const country = a.country || ''
+    onSelect({ street: road, num, tk, city, country, maps_link: `https://www.openstreetmap.org/?mlat=${item.lat}&mlon=${item.lon}` })
+    setQuery(item.display_name)
+    setOpen(false)
+  }
+
+  return (
+    <div className="col-span-2 relative">
+      <label className="block text-xs text-slate-400 mb-1">🔍 Αναζήτηση διεύθυνσης</label>
+      <div className="relative">
+        <input
+          value={query}
+          onChange={e => { setQuery(e.target.value); search(e.target.value) }}
+          onFocus={() => results.length > 0 && setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 200)}
+          placeholder="π.χ. Via Roma 10, Milano..."
+          className="w-full bg-slate-700 border border-blue-500/60 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-400 pr-8"
+        />
+        {loading && (
+          <span className="absolute right-3 top-2.5 text-slate-400 text-xs animate-pulse">⟳</span>
+        )}
+      </div>
+      {open && (
+        <div className="absolute z-50 mt-1 w-full bg-slate-800 border border-slate-600 rounded-xl shadow-2xl overflow-hidden">
+          {results.map((r, i) => (
+            <button key={i} type="button"
+              onMouseDown={() => pick(r)}
+              className="w-full text-left px-3 py-2.5 text-sm text-white hover:bg-slate-700 border-b border-slate-700/50 last:border-0">
+              <span className="text-slate-300">{r.display_name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="text-slate-600 text-xs mt-1">Πληκτρολόγησε διεύθυνση → επίλεξε από τη λίστα για αυτόματη συμπλήρωση</p>
+    </div>
+  )
+}
 
 export default function Firms() {
   const [firms, setFirms] = useState([])
@@ -114,6 +192,7 @@ export default function Firms() {
               <h2 className="text-xl font-bold text-white mb-6">{editing ? '✏️ Επεξεργασία' : '➕ Νέα Φίρμα'}</h2>
               <div className="grid grid-cols-2 gap-4">
                 <FF label="Επωνυμία" name="name" value={form.name} onChange={handleChange} className="col-span-2" />
+                <AddressAutocomplete onSelect={fields => setForm(f => ({ ...f, ...fields }))} />
                 <FF label="Οδός" name="street" value={form.street} onChange={handleChange} />
                 <FF label="Αριθμός" name="num" value={form.num} onChange={handleChange} />
                 <FF label="ΤΚ" name="tk" value={form.tk} onChange={handleChange} />
