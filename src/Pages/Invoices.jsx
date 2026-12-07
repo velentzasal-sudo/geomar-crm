@@ -598,7 +598,9 @@ export default function Invoices() {
 
         for (let i = headerRowIdx + 1; i < data.length; i++) {
           const row = data[i]
-          if (!row[iAA] || isNaN(Number(row[iAA]))) continue
+          // A/A μπορεί να είναι string ή number
+          const aaVal = row[iAA] != null ? Number(row[iAA]) : NaN
+          if (isNaN(aaVal) || aaVal <= 0) continue
           const invCode = iInv >= 0 ? String(row[iInv] || '').trim() : ''
           if (!invCode) continue
 
@@ -634,7 +636,8 @@ export default function Invoices() {
           const docNum   = numMatch ? parseInt(numMatch[1]) : 0
           if (!docNum) continue
 
-          const net = iNet >= 0 ? parseFloat(String(row[iNet] || '0').replace(',', '.')) : null
+          const netRaw = iNet >= 0 ? row[iNet] : null
+          const net = netRaw != null ? parseFloat(String(netRaw).replace(',', '.')) : null
 
           allParsed.push({
             doc_num:    docNum,
