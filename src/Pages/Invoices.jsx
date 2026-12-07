@@ -509,12 +509,32 @@ export default function Invoices() {
 
   async function loadAll() {
     setLoading(true)
-    const [{ data: inv }, { data: clients }, { data: trucks }] = await Promise.all([
-      supabase.from('invoices').select('*').order('month_sort', { ascending: false }).order('doc_num', { ascending: true }).limit(10000),
+    // Supabase έχει limit 1000 — φέρνουμε σε batches
+    async function fetchAllInvoices() {
+      const all = []
+      const PAGE = 1000
+      let from = 0
+      while (true) {
+        const { data, error } = await supabase
+          .from('invoices')
+          .select('*')
+          .order('month_sort', { ascending: false })
+          .order('doc_num', { ascending: true })
+          .range(from, from + PAGE - 1)
+        if (error || !data || data.length === 0) break
+        all.push(...data)
+        if (data.length < PAGE) break
+        from += PAGE
+      }
+      return all
+    }
+
+    const [inv, { data: clients }, { data: trucks }] = await Promise.all([
+      fetchAllInvoices(),
       supabase.from('clients').select('name').order('name'),
       supabase.from('trucks').select('tr').order('tr'),
     ])
-    const invRows = inv || []
+    const invRows = inv
     setRows(invRows)
     setClientOptions((clients || []).map(c => c.name).filter(Boolean))
     setTruckOptions((trucks || []).map(t => t.tr).filter(Boolean))
@@ -780,6 +800,9 @@ export default function Invoices() {
           if (isNaN(aaVal) || aaVal <= 0) continue
           const invCode = iInv >= 0 ? String(row[iInv] || '').trim() : ''
           if (!invCode) continue
+
+          // Αγνόησε ΤΠΥΕ (συμψηφισμοί καραβιών) και ΕΕΕ
+          if (/^(ΤΠΥΕ|ΕΕΕ)/i.test(invCode)) continue
 
           // Τύπος: ΠΕΚ/CREE/ΑΤΠΥ → πιστωτικό ΠΕΚ, INVxxx → INV, υπόλοιπα → ΤΠΥ
           const invType = /^(ΠΕΚ|CREE|ΑΤΠΥ)/i.test(invCode) ? 'ΠΕΚ'
