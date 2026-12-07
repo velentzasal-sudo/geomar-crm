@@ -491,11 +491,7 @@ export default function Orders() {
   }
 
   function handleSelectClient(value) {
-    setForm(f => {
-      const client = clients.find(c => c.name === value)
-      const addr = client ? [client.address, client.city].filter(Boolean).join(', ') : f.to
-      return { ...f, client: value, to: client ? addr : f.to }
-    })
+    setForm(f => ({ ...f, client: value }))
   }
 
   function handleSelectFirm(value) {
@@ -656,19 +652,20 @@ export default function Orders() {
       : mapsQuery ? `https://maps.google.com/?q=${encodeURIComponent(mapsQuery)}` : ''
     const rdy = o.rdy ? format(new Date(o.rdy), 'd MMM yyyy', { locale: el }) : '—'
     const msg = [
-      '📦 *Ανάθεση Φορτίου*', '',
-      '🏭 *Φίρμα:* ' + (o.firm || '—'),
-      addr ? '🏠 *Οδός:* ' + addr : null,
-      city ? '🏙 *Πόλη:* ' + city : null,
-      country ? '🌍 *Χώρα:* ' + country : null,
-      mapsUrl ? '📍 *Maps:* ' + mapsUrl : null, '',
-      '📋 *Φορτίο*',
-      '📬 *Παραλήπτης:* ' + (o.to || '—'),
-      '📅 *Ετοιμότητα:* ' + rdy,
-      '🔢 *Παλέτες:* ' + (o.qty || '—') + ' ' + (o.pal || ''),
-      '📐 *LDM:* ' + (parseFloat(o.ldm) || 0).toFixed(2),
-      o.wgt ? '⚖️ *Βάρος:* ' + o.wgt + ' kg' : null,
-      o.tmp ? '🌡 *Θερμοκρασία:* ' + o.tmp + '°C' : null,
+      '*ΑΝΑΘΕΣΗ ΦΟΡΤΙΟΥ*', '',
+      '*Φίρμα:* ' + (o.firm || '-'),
+      addr ? '*Οδός:* ' + addr : null,
+      city ? '*Πόλη:* ' + city : null,
+      country ? '*Χώρα:* ' + country : null,
+      mapsUrl ? '*Maps:* ' + mapsUrl : null,
+      '',
+      '*ΦΟΡΤΙΟ*',
+      '*Παραλήπτης:* ' + (o.to || '-'),
+      '*Ετοιμότητα:* ' + rdy,
+      '*Παλέτες:* ' + (o.qty || '-') + ' ' + (o.pal || ''),
+      '*LDM:* ' + (parseFloat(o.ldm) || 0).toFixed(2),
+      o.wgt ? '*Βάρος:* ' + o.wgt + ' kg' : null,
+      o.tmp ? '*Θερμοκρασία:* ' + o.tmp : null,
     ].filter(Boolean).join('\n')
     setMsgModal({ phone, msg })
   }
