@@ -284,6 +284,7 @@ export default function Orders() {
   const [invoiceCounts, setInvoiceCounts] = useState({}) // order_num → count
   const [showModal, setShowModal] = useState(false)
   const [editing, setEditing] = useState(null)
+  const [msgModal, setMsgModal] = useState(null) // { phone, msg }
   const [showParseModal, setShowParseModal] = useState(false)
   const [parseText, setParseText] = useState('')
   const [form, setForm] = useState(EMPTY)
@@ -630,7 +631,8 @@ export default function Orders() {
   }
 
   function openWhatsApp(o) {
-    const truck = trucks.find(t => t.tr === o.truck)
+    const norm = p => (p || '').replace(/[-\s]/g, '').toUpperCase()
+    const truck = trucks.find(t => norm(t.tr) === norm(o.truck) || norm(t.tractor) === norm(o.truck))
     const firm = firms.find(f => f.name?.toLowerCase() === o.firm?.toLowerCase())
     const phone = truck?.phone?.replace(/\D/g, '') || ''
     const addr = firm ? [firm.street, firm.num].filter(Boolean).join(' ') : ''
@@ -656,10 +658,7 @@ export default function Orders() {
       o.wgt ? '⚖️ *Βάρος:* ' + o.wgt + ' kg' : null,
       o.tmp ? '🌡 *Θερμοκρασία:* ' + o.tmp + '°C' : null,
     ].filter(Boolean).join('\n')
-    const url = phone
-      ? `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/?text=${encodeURIComponent(msg)}`
-    window.open(url, '_blank')
+    setMsgModal({ phone, msg })
   }
 
   // LDM per truck (for active non-Delivered orders)
@@ -1147,6 +1146,41 @@ export default function Orders() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── WhatsApp / Viber Modal ── */}
+      {msgModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-slate-800 rounded-3xl border border-slate-700 w-full max-w-sm p-6 space-y-4">
+            <h2 className="text-white text-lg font-bold text-center">📲 Αποστολή μηνύματος</h2>
+            <p className="text-slate-400 text-sm text-center">Επίλεξε εφαρμογή</p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => {
+                  window.open(`https://wa.me/${msgModal.phone}?text=${encodeURIComponent(msgModal.msg)}`, '_blank')
+                  setMsgModal(null)
+                }}
+                className="flex-1 bg-green-600 hover:bg-green-500 text-white py-3 rounded-2xl font-bold text-sm flex flex-col items-center gap-1"
+              >
+                <span className="text-2xl">💬</span>
+                WhatsApp
+              </button>
+              <button
+                onClick={() => {
+                  window.open(`viber://chat?number=%2B${msgModal.phone}&text=${encodeURIComponent(msgModal.msg)}`, '_blank')
+                  setMsgModal(null)
+                }}
+                className="flex-1 bg-purple-600 hover:bg-purple-500 text-white py-3 rounded-2xl font-bold text-sm flex flex-col items-center gap-1"
+              >
+                <span className="text-2xl">📱</span>
+                Viber
+              </button>
+            </div>
+            <button onClick={() => setMsgModal(null)} className="w-full text-slate-400 hover:text-white text-sm py-2">
+              Ακύρωση
+            </button>
           </div>
         </div>
       )}
