@@ -67,6 +67,7 @@ function Autocomplete({ value, onChange, options, placeholder, className, inputR
 
 // ── Stats ─────────────────────────────────────────────────────────
 function StatsTab({ rows }) {
+  // rows εδώ = ΟΛΑ τα παραστατικά (ΤΠΥ + INV + ΠΕΚ)
   const [statMonth, setStatMonth] = useState('')
 
   const months = useMemo(() => {
@@ -79,10 +80,16 @@ function StatsTab({ rows }) {
     statMonth ? rows.filter(r => r.month_sort === statMonth) : rows
   , [rows, statMonth])
 
+  // Συνολικά έσοδα = ΤΠΥ + INV + ΠΕΚ (τα ΠΕΚ έχουν ήδη αρνητικό charge)
   const totals = useMemo(() => ({
     charge:  data.reduce((s, r) => s + (r.charge  || 0), 0),
     freight: data.reduce((s, r) => s + (r.freight || 0), 0),
     count:   data.length,
+    byType: {
+      tpy: data.filter(r => r.type === 'ΤΠΥ').reduce((s, r) => s + (r.charge || 0), 0),
+      inv: data.filter(r => r.type === 'INV').reduce((s, r) => s + (r.charge || 0), 0),
+      pek: data.filter(r => r.type === 'ΠΕΚ').reduce((s, r) => s + (r.charge || 0), 0),
+    }
   }), [data])
 
   const diff = totals.charge - totals.freight
@@ -142,7 +149,7 @@ function StatsTab({ rows }) {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
-          { label: 'Χρέωση', value: fmt(totals.charge), color: 'text-white', sub: 'ευρώ' },
+          { label: 'Καθαρά Έσοδα', value: fmt(totals.charge), color: 'text-white', sub: `ΤΠΥ ${fmt(totals.byType.tpy)} | INV ${fmt(totals.byType.inv)} | ΠΕΚ ${fmt(totals.byType.pek)}` },
           { label: 'Φορτωτικές', value: fmt(totals.freight), color: 'text-blue-300', sub: 'ευρώ' },
           { label: 'Διαφορά', value: fmtSign(diff), color: diff >= 0 ? 'text-green-400' : 'text-red-400', sub: `${pct}% margin` },
           { label: 'Παραστατικά', value: totals.count, color: 'text-white', sub: 'εγγραφές' },
@@ -415,7 +422,9 @@ export default function Invoices() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [rows, setRows]           = useState([])
   const [loading, setLoading]     = useState(true)
-  const [docType, setDocType]     = useState('ΤΠΥ')
+  const [docType, setDocType]     = useState('ΤΠΥ') // 'ΤΠΥ' | 'INV' | 'ΠΕΚ'
+  const [syncing, setSyncing]     = useState(false)
+  const [syncDone, setSyncDone]   = useState(null)
   const [activeTab, setActiveTab] = useState('list')
 
   // φίλτρα λίστας
@@ -557,6 +566,36 @@ export default function Invoices() {
     setPendingDelete(null)
   }
 
+  // ── Sync clients & trucks ─────────────────────────────────────
+  async function handleSync() {
+    setSyncing(true); setSyncDone(null)
+    // Μοναδικοί πελάτες από invoices
+    const uniqueClients = [...new Set(rows.map(r => r.client).filter(Boolean))]
+    const uniqueTrucks  = [...new Set(rows.map(r => r.truck).filter(Boolean))]
+
+    // Υπάρχοντες
+    const { data: existClients } = await supabase.from('clients').select('name')
+    const { data: existTrucks  } = await supabase.from('trucks').select('tr')
+    const existClientSet = new Set((existClients || []).map(c => c.name))
+    const existTruckSet  = new Set((existTrucks  || []).map(t => t.tr))
+
+    const newClients = uniqueClients.filter(n => !existClientSet.has(n))
+    const newTrucks  = uniqueTrucks.filter(t => !existTruckSet.has(t))
+
+    let addedClients = 0, addedTrucks = 0
+    if (newClients.length) {
+      const { error } = await supabase.from('clients').insert(newClients.map(name => ({ name })))
+      if (!error) addedClients = newClients.length
+    }
+    if (newTrucks.length) {
+      const { error } = await supabase.from('trucks').insert(newTrucks.map(tr => ({ tr })))
+      if (!error) addedTrucks = newTrucks.length
+    }
+    setSyncing(false)
+    setSyncDone({ addedClients, addedTrucks, skipC: uniqueClients.length - newClients.length, skipT: uniqueTrucks.length - newTrucks.length })
+    loadAll()
+  }
+
   // ── Import ────────────────────────────────────────────────────
   async function handleFileChange(e) {
     const file = e.target.files[0]
@@ -586,22 +625,17 @@ export default function Invoices() {
       // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 15 γραμμές
       let headerRowIdx = -1
       let isLogisticsFormat = false
-      console.log('[Import] Sheet:', sheetName, '| Rows:', data.length)
       for (let i = 0; i < Math.min(data.length, 15); i++) {
         const row = (data[i] || []).map(c => String(c || '').trim())
-        console.log(`[Import] Row ${i}:`, row.slice(0, 5))
         if (row.some(c => c.includes('Παραστατικ'))) {
           headerRowIdx = i; isLogisticsFormat = true
-          console.log('[Import] → Logistics format, header at row', i)
           break
         }
         if (row.some(c => c === 'doc_num')) {
           headerRowIdx = i; isLogisticsFormat = false
-          console.log('[Import] → CRM format, header at row', i)
           break
         }
       }
-      console.log('[Import] isLogisticsFormat:', isLogisticsFormat, '| headerRowIdx:', headerRowIdx)
 
       // ── FORMAT Α: Αρχείο λογιστικής (Ημερ/νία, Παραστατικό, Επωνυμία…) ──
       if (isLogisticsFormat && headerRowIdx >= 0) {
@@ -613,8 +647,6 @@ export default function Invoices() {
         const iTruck  = headers.findIndex(h => h.includes('μεταφορικ'))
         const iNet    = headers.findIndex(h => h.includes('Καθαρ'))
 
-        console.log('[Import] iAA:', iAA, 'iDate:', iDate, 'iInv:', iInv, 'iClient:', iClient, 'iTruck:', iTruck, 'iNet:', iNet)
-        console.log('[Import] Sample row 6:', data[headerRowIdx + 1])
         for (let i = headerRowIdx + 1; i < data.length; i++) {
           const row = data[i]
           // A/A μπορεί να είναι string ή number
@@ -623,8 +655,10 @@ export default function Invoices() {
           const invCode = iInv >= 0 ? String(row[iInv] || '').trim() : ''
           if (!invCode) continue
 
-          // Τύπος: ΠΕΚ/CREE/ΑΤΠΥ → πιστωτικό (INV), υπόλοιπα → ΤΠΥ
-          const invType = /^(ΠΕΚ|CREE|ΑΤΠΥ)/i.test(invCode) ? 'INV' : 'ΤΠΥ'
+          // Τύπος: ΠΕΚ/CREE/ΑΤΠΥ → πιστωτικό ΠΕΚ, INVxxx → INV, υπόλοιπα → ΤΠΥ
+          const invType = /^(ΠΕΚ|CREE|ΑΤΠΥ)/i.test(invCode) ? 'ΠΕΚ'
+                        : /^INV/i.test(invCode) ? 'INV'
+                        : 'ΤΠΥ'
 
           // Ημερομηνία → month/month_sort
           let month = '', monthSort = ''
@@ -819,6 +853,11 @@ export default function Invoices() {
             title="Εξαγωγή σε Excel"
           >📤 Excel</button>
           <button
+            onClick={handleSync} disabled={syncing}
+            className="bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-white px-3 py-2 rounded-xl text-sm transition-colors"
+            title="Συγχρονισμός πελατών & φορτηγών από παραστατικά"
+          >{syncing ? '⏳' : '🔄'} Sync</button>
+          <button
             onClick={() => { setImportOpen(true); setImportRows([]); setImportDone(null) }}
             className="bg-slate-700 hover:bg-slate-600 text-white px-3 py-2 rounded-xl text-sm transition-colors"
           >📥 Import</button>
@@ -837,13 +876,17 @@ export default function Invoices() {
         </div>
       )}
 
-      {/* ΤΠΥ / INV + tabs σε μία γραμμή */}
+      {/* ΤΠΥ / INV / ΠΕΚ + tabs σε μία γραμμή */}
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex gap-1 bg-slate-800 rounded-xl p-1">
-          {['ΤΠΥ', 'INV'].map(t => (
+          {[
+            { t: 'ΤΠΥ', color: 'bg-indigo-600' },
+            { t: 'INV', color: 'bg-blue-600' },
+            { t: 'ΠΕΚ', color: 'bg-rose-700' },
+          ].map(({ t, color }) => (
             <button key={t}
               onClick={() => { setDocType(t); clearFilters() }}
-              className={`px-5 py-1.5 rounded-lg text-sm font-bold transition-colors ${docType === t ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`}
+              className={`px-5 py-1.5 rounded-lg text-sm font-bold transition-colors ${docType === t ? `${color} text-white` : 'text-slate-400 hover:text-white'}`}
             >{t}</button>
           ))}
         </div>
@@ -858,9 +901,19 @@ export default function Invoices() {
         </div>
       </div>
 
+      {/* Sync toast */}
+      {syncDone && (
+        <div className="bg-slate-700 border border-slate-500 rounded-xl px-4 py-2.5 flex items-center justify-between text-sm">
+          <span className="text-green-300">✅ Sync: +{syncDone.addedClients} πελάτες, +{syncDone.addedTrucks} φορτηγά
+            <span className="text-slate-400 ml-2">({syncDone.skipC} + {syncDone.skipT} υπήρχαν ήδη)</span>
+          </span>
+          <button onClick={() => setSyncDone(null)} className="text-slate-400 hover:text-white ml-4">✕</button>
+        </div>
+      )}
+
       {/* ── Stats ── */}
       {activeTab === 'stats' ? (
-        <StatsTab rows={rows.filter(r => (r.type || 'ΤΠΥ') === docType)} />
+        <StatsTab rows={rows} />
       ) : (
         <>
           {/* Φίλτρα */}
@@ -939,7 +992,7 @@ export default function Invoices() {
             {importRows.length > 0 && !importDone && (
               <div className="bg-slate-700/50 rounded-xl p-3 space-y-2">
                 {/* ομαδοποίηση preview ανά τύπο */}
-                {['ΤΠΥ', 'INV'].map(t => {
+                {['ΤΠΥ', 'INV', 'ΠΕΚ'].map(t => {
                   const trows = importRows.filter(r => r.type === t)
                   if (!trows.length) return null
                   return (
@@ -996,13 +1049,17 @@ export default function Invoices() {
 
             {/* Τύπος — εμφανής επιλογή */}
             <div className="flex gap-2">
-              {['ΤΠΥ', 'INV'].map(t => (
+              {[
+                { t: 'ΤΠΥ', cls: 'bg-indigo-600' },
+                { t: 'INV', cls: 'bg-blue-600' },
+                { t: 'ΠΕΚ', cls: 'bg-rose-700' },
+              ].map(({ t, cls }) => (
                 <button key={t} type="button"
                   onClick={() => {
                     const maxDoc = rows.filter(r => (r.type || 'ΤΠΥ') === t).reduce((m, r) => Math.max(m, r.doc_num || 0), 0)
                     setForm(f => ({ ...f, type: t, doc_num: f._manualDoc ? f.doc_num : maxDoc + 1 }))
                   }}
-                  className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors ${(form.type || 'ΤΠΥ') === t ? 'bg-indigo-600 text-white' : 'bg-slate-700 text-slate-400 hover:text-white'}`}
+                  className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors ${(form.type || 'ΤΠΥ') === t ? `${cls} text-white` : 'bg-slate-700 text-slate-400 hover:text-white'}`}
                 >{t}</button>
               ))}
             </div>
