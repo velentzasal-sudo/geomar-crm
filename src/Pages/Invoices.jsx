@@ -571,7 +571,7 @@ export default function Invoices() {
 
     for (const sheetName of wb.SheetNames) {
       const ws   = wb.Sheets[sheetName]
-      const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, dateNF: 'yyyy-mm-dd' })
+      const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, dateNF: 'yyyy-mm-dd', defval: '' })
 
       // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 15 γραμμές
       let headerRowIdx = -1
