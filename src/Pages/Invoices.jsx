@@ -565,22 +565,100 @@ export default function Invoices() {
 
     const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs')
     const buf  = await file.arrayBuffer()
-    const wb   = XLSX.read(buf, { type: 'array' })
+    const wb   = XLSX.read(buf, { type: 'array', cellDates: true })
 
     const allParsed = []
+
     for (const sheetName of wb.SheetNames) {
       const ws   = wb.Sheets[sheetName]
-      const data = XLSX.utils.sheet_to_json(ws, { header: 1 })
+      const data = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, dateNF: 'yyyy-mm-dd' })
 
+      // ── Ανίχνευση format: ψάχνουμε για "Παραστατικό" ή "doc_num" στις πρώτες 10 γραμμές
+      let headerRowIdx = -1
+      let isLogisticsFormat = false
+      for (let i = 0; i < Math.min(data.length, 10); i++) {
+        const row = data[i].map(c => String(c || '').trim())
+        if (row.some(c => c.includes('Παραστατικ'))) {
+          headerRowIdx = i; isLogisticsFormat = true; break
+        }
+        if (row.includes('doc_num')) {
+          headerRowIdx = i; isLogisticsFormat = false; break
+        }
+      }
+
+      // ── FORMAT Α: Αρχείο λογιστικής (Ημερ/νία, Παραστατικό, Επωνυμία…) ──
+      if (isLogisticsFormat && headerRowIdx >= 0) {
+        const headers = data[headerRowIdx].map(c => String(c || '').trim())
+        const iAA     = headers.findIndex(h => h === 'A/A')
+        const iDate   = headers.findIndex(h => h.startsWith('Ημερ'))
+        const iInv    = headers.findIndex(h => h.includes('Παραστατικ'))
+        const iClient = headers.findIndex(h => h.includes('Επωνυμ'))
+        const iTruck  = headers.findIndex(h => h.includes('μεταφορικ'))
+        const iNet    = headers.findIndex(h => h.includes('Καθαρ'))
+
+        for (let i = headerRowIdx + 1; i < data.length; i++) {
+          const row = data[i]
+          if (!row[iAA] || isNaN(Number(row[iAA]))) continue
+          const invCode = iInv >= 0 ? String(row[iInv] || '').trim() : ''
+          if (!invCode) continue
+
+          // Τύπος: ΠΕΚ/CREE/ΑΤΠΥ → πιστωτικό (INV), υπόλοιπα → ΤΠΥ
+          const invType = /^(ΠΕΚ|CREE|ΑΤΠΥ)/i.test(invCode) ? 'INV' : 'ΤΠΥ'
+
+          // Ημερομηνία → month/month_sort
+          let month = '', monthSort = ''
+          const dateRaw = iDate >= 0 ? row[iDate] : null
+          if (dateRaw) {
+            let d = null
+            if (typeof dateRaw === 'string') {
+              const dm = dateRaw.match(/(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/)
+              if (dm) d = new Date(parseInt(dm[3]), parseInt(dm[2])-1, parseInt(dm[1]))
+              else {
+                const dm2 = dateRaw.match(/(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/)
+                if (dm2) d = new Date(parseInt(dm2[1]), parseInt(dm2[2])-1, parseInt(dm2[3]))
+              }
+            } else if (dateRaw instanceof Date) {
+              d = dateRaw
+            }
+            if (d && !isNaN(d)) {
+              const mIdx = d.getMonth()
+              const yr   = d.getFullYear()
+              monthSort  = `${yr}-${String(mIdx + 1).padStart(2, '0')}`
+              month      = `${MONTHS_ORDER[mIdx]} ${yr}`
+            }
+          }
+          if (!monthSort) continue
+
+          // doc_num: παίρνουμε τα ψηφία στο τέλος (ΤΠΥ0005856 → 5856)
+          const numMatch = invCode.match(/(\d+)$/)
+          const docNum   = numMatch ? parseInt(numMatch[1]) : 0
+          if (!docNum) continue
+
+          const net = iNet >= 0 ? parseFloat(String(row[iNet] || '0').replace(',', '.')) : null
+
+          allParsed.push({
+            doc_num:    docNum,
+            month,
+            month_sort: monthSort,
+            type:       invType,
+            client:     iClient >= 0 && row[iClient] ? String(row[iClient]).trim() : null,
+            truck:      iTruck  >= 0 && row[iTruck]  ? String(row[iTruck]).trim()  : null,
+            charge:     net,
+            freight:    null,
+            note:       invCode,
+          })
+        }
+        continue // επόμενο sheet
+      }
+
+      // ── FORMAT Β: CRM format (doc_num, client, truck, charge, freight, note) ──
       const monthMatch = sheetName.match(/(Ιανουάριος|Φεβρουάριος|Μάρτιος|Απρίλιος|Μάιος|Ιούνιος|Ιούλιος|Αύγουστος|Σεπτέμβριος|Οκτώβριος|Νοέμβριος|Δεκέμβριος)\s+(\d{4})/i)
       let month = sheetName, monthSort = ''
       if (monthMatch) {
         const mIdx = MONTHS_ORDER.findIndex(m => m.toLowerCase() === monthMatch[1].toLowerCase())
         monthSort = `${monthMatch[2]}-${String(mIdx + 1).padStart(2, '0')}`
       }
-
-      const sheetUpper   = sheetName.toUpperCase()
-      const detectedType = sheetUpper.includes('INV') ? 'INV' : 'ΤΠΥ'
+      const detectedType = sheetName.toUpperCase().includes('INV') ? 'INV' : 'ΤΠΥ'
 
       for (const row of data) {
         if (!row[0] || typeof row[0] !== 'number') continue
