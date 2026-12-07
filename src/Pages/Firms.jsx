@@ -44,7 +44,7 @@ function AddressAutocomplete({ onSelect }) {
     const tk     = a.postcode || ''
     const city   = a.city || a.town || a.village || a.municipality || ''
     const country = a.country || ''
-    onSelect({ street: road, num, tk, city, country, maps_link: `https://www.openstreetmap.org/?mlat=${item.lat}&mlon=${item.lon}` })
+    onSelect({ street: road, num, tk, city, country, maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.display_name)}` })
     setQuery(item.display_name)
     setOpen(false)
   }
