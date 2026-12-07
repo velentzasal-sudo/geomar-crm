@@ -42,14 +42,19 @@ function AddressAutocomplete({ onSelect }) {
       const comps = data.result?.address_components || []
       const get = (...types) => comps.find(c => types.some(t => c.types.includes(t)))?.long_name || ''
 
-      onSelect({
+      const fields = {
         street:    get('route'),
         num:       get('street_number'),
         tk:        get('postal_code'),
         city:      get('locality', 'administrative_area_level_3', 'postal_town'),
         country:   get('country'),
         maps_link: data.result?.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}`
-      })
+      }
+      // Αν είναι φίρμα (έχει όνομα διαφορετικό από διεύθυνση), γέμισε και το name
+      if (data.result?.name && !data.result.name.match(/^\d/)) {
+        fields.name = data.result.name
+      }
+      onSelect(fields)
     } catch (e) {
       onSelect({ maps_link: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(prediction.description)}` })
     } finally {
