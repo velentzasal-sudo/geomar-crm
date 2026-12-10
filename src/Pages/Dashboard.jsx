@@ -55,6 +55,16 @@ async function geocode(location) {
   for (const [city, coords] of Object.entries(KNOWN)) {
     if (key.includes(city)) { GEO_CACHE[key] = coords; return coords }
   }
+  // Google (μέσω /api/places) — καταλαβαίνει επωνυμίες φίρμας και ορθογραφικά λάθη
+  try {
+    const r = await fetch(`/api/places?type=geocode&input=${encodeURIComponent(location)}`)
+    const d = await r.json()
+    if (d.lat != null && d.lng != null) {
+      const coords = [d.lat, d.lng]
+      GEO_CACHE[key] = coords
+      return coords
+    }
+  } catch {}
   // Nominatim fallback
   try {
     const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(location)}&format=json&limit=1`, {
