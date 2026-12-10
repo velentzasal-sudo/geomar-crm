@@ -151,7 +151,7 @@ function groupLabel(key, groupBy) {
   return key
 }
 
-function GroupedOrders({ orders, groupBy = 'client', selectMode = false, selected = new Set(), onToggleSelect = () => {}, onEdit, onDelete, onDuplicate, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
+function GroupedOrders({ orders, groupBy = 'client', selectMode = false, selected = new Set(), onToggleSelect = () => {}, trucks = [], onAssignTruck = () => {}, onEdit, onDelete, onDuplicate, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
   const [openClients, setOpenClients] = useState({})
 
   // Ομαδοποίηση (ανά πελάτη / φορτηγό / ημέρα), διατηρώντας τη σειρά εμφάνισης
@@ -199,9 +199,10 @@ function GroupedOrders({ orders, groupBy = 'client', selectMode = false, selecte
           <div key={client} className={`bg-slate-800 border rounded-2xl overflow-hidden ${isLoad ? 'border-blue-700/60' : 'border-slate-700'}`}>
             {/* Header row */}
             {!bare && (
+            <div className="flex items-center hover:bg-slate-700/50 transition-colors">
             <button
               onClick={() => toggle(client)}
-              className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-700/50 transition-colors text-left"
+              className="flex-1 min-w-0 flex items-center gap-3 px-4 py-3 text-left"
             >
               <span className="text-white font-semibold text-sm flex-1 truncate">{title}</span>
               <div className="flex items-center gap-2 shrink-0">
@@ -212,6 +213,35 @@ function GroupedOrders({ orders, groupBy = 'client', selectMode = false, selecte
                 <span className="text-slate-500 text-sm">{isOpen ? '▲' : '▼'}</span>
               </div>
             </button>
+            {/* Φορτηγό ολόκληρου του φορτίου: αλλάζει όλες τις παραδόσεις μαζί */}
+            {isLoad && (() => {
+              const common = [...new Set(gOrders.map(o => o.truck || ''))]
+              const current = common.length === 1 ? common[0] : ''
+              const usedTrucks = common.filter(Boolean)
+              const missing = gOrders.some(o => !o.truck)
+              return (
+                <>
+                {usedTrucks.length === 1 && missing && (
+                  <button
+                    onClick={() => onAssignTruck(gOrders.map(o => o.id), usedTrucks[0], gOrders)}
+                    className="mr-2 bg-blue-600 hover:bg-blue-500 text-white text-xs px-2.5 py-1.5 rounded-xl shrink-0"
+                    title="Βάλε το ίδιο φορτηγό σε όλες τις παραδόσεις"
+                  >Όλες στο {usedTrucks[0]}</button>
+                )}
+                <span className="text-slate-500 text-xs mr-1.5 shrink-0">🚚 Φορτηγό</span>
+                <select
+                  value={current}
+                  onChange={e => onAssignTruck(gOrders.map(o => o.id), e.target.value, gOrders)}
+                  title="Φορτηγό για όλο το φορτίο"
+                  className={`mr-3 bg-slate-700 border rounded-xl px-2 py-1.5 text-white text-xs focus:outline-none focus:border-blue-500 shrink-0 max-w-[11rem] ${usedTrucks.length === 0 ? 'border-orange-500' : 'border-slate-600'}`}
+                >
+                  <option value="">{common.length > 1 ? 'Μικτά φορτηγά' : 'Ορισμός φορτηγού…'}</option>
+                  {trucks.map(t => <option key={t.id} value={t.tr}>{t.tr}{t.driver ? ' · ' + t.driver : ''}</option>)}
+                </select>
+                </>
+              )
+            })()}
+            </div>
             )}
 
             {/* Orders list */}
@@ -394,8 +424,17 @@ export default function Orders() {
     const { error } = await supabase.from('orders').update({ load_id: genUUID() }).in('id', ids)
     if (error) { console.error(error); notify('Σφάλμα: έλειπε η στήλη load_id στη Supabase;', 'err'); return }
     setSelected(new Set())
-    await loadOrders()
-    notify(`Φορτίο με ${ids.length} παραδόσεις`)
+    // Αν οι επιλεγμένες έχουν ήδη ένα (και μόνο ένα) φορτηγό → μπαίνει αυτόματα σε όλες
+    const sel = orders.filter(o => ids.includes(o.id))
+    const used = [...new Set(sel.map(o => o.truck).filter(Boolean))]
+    if (used.length === 1 && sel.some(o => !o.truck)) {
+      await assignTruckToLoad(ids, used[0], sel)
+    } else {
+      await loadOrders()
+      notify(used.length > 1
+        ? 'Φορτίο δημιουργήθηκε. Οι παραδόσεις έχουν διαφορετικά φορτηγά: διάλεξε ένα από την επικεφαλίδα'
+        : `Φορτίο με ${ids.length} παραδόσεις`)
+    }
   }
 
   // Αφαίρεση των επιλεγμένων από το φορτίο τους
@@ -461,7 +500,31 @@ export default function Orders() {
     if (!showDelivered) q = q.not('status', 'eq', 'Delivered')
     const { data, error } = await q
     if (error) { console.error('loadOrders error:', error); setLoading(false); return }
-    const loaded = data || []
+    let loaded = data || []
+
+    // Αυτόματο Delivered: όταν περάσει η ημερομηνία παράδοσης μιας ανατεθειμένης παραγγελίας.
+    // Οι εβδομαδιαίες (🔁) μένουν μέχρι να υπάρχει νεότερη της ίδιας σειράς, ώστε να δουλεύει το κλωνάρισμα.
+    const todayLocal = format(new Date(), 'yyyy-MM-dd')
+    const due = loaded.filter(o => {
+      if (o.status === 'Delivered' || o.status === 'Open') return false
+      if (!o.delivery_date || o.delivery_date.substring(0, 10) >= todayLocal) return false
+      if (o.is_recurring && o.recurring_id) {
+        const mine = o.load_date || o.rdy || ''
+        return loaded.some(x => x.recurring_id === o.recurring_id && (x.load_date || x.rdy || '') > mine)
+      }
+      return true
+    })
+    if (due.length > 0) {
+      const dueIds = new Set(due.map(o => o.id))
+      const { error: dErr } = await supabase.from('orders').update({ status: 'Delivered' }).in('id', [...dueIds])
+      if (!dErr) {
+        loaded = showDelivered
+          ? loaded.map(o => dueIds.has(o.id) ? { ...o, status: 'Delivered' } : o)
+          : loaded.filter(o => !dueIds.has(o.id))
+        notify(`${due.length} ${due.length === 1 ? 'παραγγελία σημάνθηκε' : 'παραγγελίες σημάνθηκαν'} ως παραδομένες`)
+      }
+    }
+
     setOrders(loaded)
     setLoading(false)
     // Έλεγχος για εβδομαδιαίες που χρειάζονται κλωνάρισμα αυτή την εβδομάδα
@@ -579,6 +642,21 @@ export default function Orders() {
     setForm({ ...EMPTY, order_num: maxNum + 1 })
     setErrors({})
     setShowModal(true)
+  }
+
+  // Ανάθεση φορτηγού σε όλες τις παραδόσεις ενός φορτίου
+  async function assignTruckToLoad(ids, truck, gOrders) {
+    const { error } = await supabase.from('orders').update({ truck: truck || '' }).in('id', ids)
+    if (error) { console.error(error); notify('Σφάλμα αποθήκευσης', 'err'); return }
+    if (truck) {
+      const openIds = gOrders.filter(o => o.status === 'Open').map(o => o.id)
+      if (openIds.length) await supabase.from('orders').update({ status: 'Ανατεθειμένη' }).in('id', openIds)
+    } else {
+      const assignedIds = gOrders.filter(o => o.status === 'Ανατεθειμένη').map(o => o.id)
+      if (assignedIds.length) await supabase.from('orders').update({ status: 'Open' }).in('id', assignedIds)
+    }
+    await loadOrders()
+    notify(truck ? `Φορτηγό ${truck} σε ${ids.length} παραδόσεις` : 'Αφαιρέθηκε το φορτηγό από το φορτίο')
   }
 
   function duplicateOrder(o) {
@@ -1150,6 +1228,8 @@ export default function Orders() {
           orders={filtered}
           groupBy={groupBy}
           selectMode={selectMode}
+          trucks={trucks}
+          onAssignTruck={assignTruckToLoad}
           selected={selected}
           onToggleSelect={toggleSelect}
           onEdit={openEdit}
