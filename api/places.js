@@ -53,6 +53,25 @@ export default async function handler(req, res) {
         }
       })
 
+    } else if (type === 'geocode') {
+      // Εύρεση συντεταγμένων από κείμενο (π.χ. "AIA Varese") για τον χάρτη του Dashboard
+      const response = await fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': GOOGLE_API_KEY,
+          'X-Goog-FieldMask': 'places.location,places.formattedAddress',
+        },
+        body: JSON.stringify({ textQuery: input, maxResultCount: 1 })
+      })
+      const data = await response.json()
+      const p = data.places?.[0]
+      return res.status(200).json({
+        lat: p?.location?.latitude ?? null,
+        lng: p?.location?.longitude ?? null,
+        address: p?.formattedAddress || '',
+      })
+
     } else {
       return res.status(400).json({ error: 'Invalid type' })
     }
