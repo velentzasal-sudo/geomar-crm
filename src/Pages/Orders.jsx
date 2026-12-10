@@ -196,7 +196,7 @@ function GroupedOrders({ orders, groupBy = 'client', selectMode = false, selecte
         const bare = groupBy === 'load' && gOrders.length === 1   // μονή παραγγελία: χωρίς επικεφαλίδα
         const title = isLoad ? loadTitle(gOrders) : groupLabel(client, groupBy)
         return (
-          <div key={client} className={`bg-slate-800 border rounded-2xl overflow-hidden ${isLoad ? 'border-blue-700/60' : 'border-slate-700'}`}>
+          <div key={client} className={`bg-slate-800 border rounded-2xl ${isLoad ? 'border-blue-700/60' : 'border-slate-700'}`}>
             {/* Header row */}
             {!bare && (
             <div className="flex items-center hover:bg-slate-700/50 transition-colors">
@@ -229,15 +229,14 @@ function GroupedOrders({ orders, groupBy = 'client', selectMode = false, selecte
                   >Όλες στο {usedTrucks[0]}</button>
                 )}
                 <span className="text-slate-500 text-xs mr-1.5 shrink-0">🚚 Φορτηγό</span>
-                <select
-                  value={current}
-                  onChange={e => onAssignTruck(gOrders.map(o => o.id), e.target.value, gOrders)}
-                  title="Φορτηγό για όλο το φορτίο"
-                  className={`mr-3 bg-slate-700 border rounded-xl px-2 py-1.5 text-white text-xs focus:outline-none focus:border-blue-500 shrink-0 max-w-[11rem] ${usedTrucks.length === 0 ? 'border-orange-500' : 'border-slate-600'}`}
-                >
-                  <option value="">{common.length > 1 ? 'Μικτά φορτηγά' : 'Ορισμός φορτηγού…'}</option>
-                  {trucks.map(t => <option key={t.id} value={t.tr}>{t.tr}{t.driver ? ' · ' + t.driver : ''}</option>)}
-                </select>
+                <div className={`mr-3 w-44 shrink-0 rounded-xl ${usedTrucks.length === 0 ? 'ring-1 ring-orange-500' : ''}`}>
+                  <SearchableSelect
+                    value={current}
+                    onChange={v => onAssignTruck(gOrders.map(o => o.id), (v || '').split(' · ')[0].trim(), gOrders)}
+                    options={trucks.map(t => t.tr + (t.driver ? ' · ' + t.driver : ''))}
+                    placeholder={common.length > 1 ? 'Μικτά φορτηγά · αναζήτηση' : 'Αναζήτηση φορτηγού...'}
+                  />
+                </div>
                 </>
               )
             })()}
