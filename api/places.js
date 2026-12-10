@@ -1,5 +1,4 @@
-
-const GOOGLE_API_KEY = process.env.GOOGLE_PLACES_KEY || 'AIzaSyC145IdWrjYx-Rpjn4mL8AgFhk96NReKRM'
+const GOOGLE_API_KEY = process.env.GOOGLE_PLACES_KEY
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
