@@ -145,7 +145,7 @@ function groupLabel(key, groupBy) {
   return key
 }
 
-function GroupedOrders({ orders, groupBy = 'client', onEdit, onDelete, onDuplicate, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
+function GroupedOrders({ orders, groupBy = 'client', selected = new Set(), onToggleSelect = () => {}, onEdit, onDelete, onDuplicate, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
   const [openClients, setOpenClients] = useState({})
 
   // Ομαδοποίηση (ανά πελάτη / φορτηγό / ημέρα), διατηρώντας τη σειρά εμφάνισης
@@ -216,6 +216,9 @@ function GroupedOrders({ orders, groupBy = 'client', onEdit, onDelete, onDuplica
                   return (
                     <div key={o.id} className={`px-3 py-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 hover:bg-slate-700/30 transition-colors border-l-4 ${STATUS_BORDER[o.status] || 'border-l-slate-600'}`}>
                       <div className="flex items-center gap-2 min-w-0">
+                        <input type="checkbox" checked={selected.has(o.id)} onChange={() => onToggleSelect(o.id)}
+                          title="Επιλογή για ομαδοποίηση σε φορτίο"
+                          className="accent-blue-500 w-4 h-4 shrink-0 cursor-pointer" />
                         {o.order_num && <span className="text-slate-500 text-xs font-mono shrink-0">#{o.order_num}</span>}
                         <button
                           onClick={() => onCycleStatus(o)}
@@ -349,6 +352,37 @@ export default function Orders() {
   const [toast, setToast] = useState(null)            // { msg, type }
   const toastTimer = useRef(null)
   const searchRef = useRef(null)
+  const [selected, setSelected] = useState(new Set())  // επιλεγμένες παραγγελίες για ομαδοποίηση
+
+  function toggleSelect(id) {
+    setSelected(prev => {
+      const next = new Set(prev)
+      next.has(id) ? next.delete(id) : next.add(id)
+      return next
+    })
+  }
+
+  // Ένωση των επιλεγμένων παραγγελιών σε ένα φορτίο
+  async function groupSelected() {
+    const ids = [...selected]
+    if (ids.length < 2) return
+    const { error } = await supabase.from('orders').update({ load_id: genUUID() }).in('id', ids)
+    if (error) { console.error(error); notify('Σφάλμα: έλειπε η στήλη load_id στη Supabase;', 'err'); return }
+    setSelected(new Set())
+    await loadOrders()
+    notify(`Φορτίο με ${ids.length} παραδόσεις`)
+  }
+
+  // Αφαίρεση των επιλεγμένων από το φορτίο τους
+  async function ungroupSelected() {
+    const ids = [...selected]
+    if (ids.length === 0) return
+    const { error } = await supabase.from('orders').update({ load_id: null }).in('id', ids)
+    if (error) { console.error(error); notify('Σφάλμα αποθήκευσης', 'err'); return }
+    setSelected(new Set())
+    await loadOrders()
+    notify('Αφαιρέθηκαν από το φορτίο')
+  }
 
   function notify(msg, type = 'ok') {
     clearTimeout(toastTimer.current)
@@ -1086,6 +1120,8 @@ export default function Orders() {
         <GroupedOrders
           orders={filtered}
           groupBy={groupBy}
+          selected={selected}
+          onToggleSelect={toggleSelect}
           onEdit={openEdit}
           onDelete={handleDelete}
           onDuplicate={duplicateOrder}
@@ -1392,6 +1428,22 @@ export default function Orders() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── Μπάρα επιλογής (ομαδοποίηση σε φορτίο) ── */}
+      {selected.size > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[55] bg-slate-800 border border-blue-600 rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3 flex-wrap justify-center">
+          <span className="text-white text-sm font-medium">{selected.size} επιλεγμένες</span>
+          <button onClick={groupSelected} disabled={selected.size < 2}
+            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white px-3 py-1.5 rounded-xl text-sm font-medium">
+            Ομαδοποίηση σε φορτίο
+          </button>
+          <button onClick={ungroupSelected}
+            className="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-xl text-sm">
+            Αφαίρεση από φορτίο
+          </button>
+          <button onClick={() => setSelected(new Set())} className="text-slate-400 hover:text-white text-sm px-1">Καθαρισμός</button>
         </div>
       )}
 
