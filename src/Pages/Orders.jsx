@@ -131,6 +131,12 @@ const STATUS_BORDER = {
   'Delivered':    'border-l-slate-600',
 }
 
+// Σύντομη ημερομηνία: 2026-12-09 → "9 Δεκ"
+function shortDate(ds) {
+  if (!ds) return ''
+  try { return format(parseISO(String(ds).substring(0, 10)), 'd MMM', { locale: el }) } catch { return String(ds).substring(0, 10) }
+}
+
 function groupKey(o, groupBy) {
   if (groupBy === 'load') return o.load_id || `single-${o.id}`
   if (groupBy === 'truck') return o.truck || 'Χωρίς φορτηγό'
@@ -145,7 +151,7 @@ function groupLabel(key, groupBy) {
   return key
 }
 
-function GroupedOrders({ orders, groupBy = 'client', selected = new Set(), onToggleSelect = () => {}, onEdit, onDelete, onDuplicate, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
+function GroupedOrders({ orders, groupBy = 'client', selectMode = false, selected = new Set(), onToggleSelect = () => {}, onEdit, onDelete, onDuplicate, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
   const [openClients, setOpenClients] = useState({})
 
   // Ομαδοποίηση (ανά πελάτη / φορτηγό / ημέρα), διατηρώντας τη σειρά εμφάνισης
@@ -213,51 +219,64 @@ function GroupedOrders({ orders, groupBy = 'client', selected = new Set(), onTog
               <div className={`${bare ? '' : 'border-t border-slate-700'} divide-y divide-slate-700/60`}>
                 {gOrders.map(o => {
                   const ldm = parseFloat(o.ldm) || 0
+                  const pct = Math.min(100, (ldm / TLDM) * 100)
+                  const ld = shortDate(o.load_date || o.rdy)
+                  const dd = shortDate(o.delivery_date)
+                  const invCount = invoiceCounts[o.order_num] || 0
+                  const fromTxt = o.firm || o.from || '—'
+                  const toTxt = [o.recip, o.to].filter(Boolean).join(' · ') || '—'
                   return (
-                    <div key={o.id} className={`px-3 py-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 hover:bg-slate-700/30 transition-colors border-l-4 ${STATUS_BORDER[o.status] || 'border-l-slate-600'}`}>
-                      <div className="flex items-center gap-2 min-w-0">
-                        <input type="checkbox" checked={selected.has(o.id)} onChange={() => onToggleSelect(o.id)}
-                          title="Επιλογή για ομαδοποίηση σε φορτίο"
-                          className="accent-blue-500 w-4 h-4 shrink-0 cursor-pointer" />
-                        {o.order_num && <span className="text-slate-500 text-xs font-mono shrink-0">#{o.order_num}</span>}
-                        <button
-                          onClick={() => onCycleStatus(o)}
-                          className={`text-xs px-2 py-1 rounded-lg border shrink-0 transition-opacity hover:opacity-70 ${STATUS_COLORS[o.status] || 'bg-slate-700 text-slate-300 border-slate-600'}`}
-                          title="Κλικ για αλλαγή status"
-                        >{o.status}</button>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-slate-300 text-xs truncate">
-                            {groupBy !== 'client' && o.client && <span className="text-white font-medium">{o.client} · </span>}
-                            {o.firm && !isLoad && <span className="text-slate-400">{o.firm} · </span>}
-                            {o.from && o.to ? `${o.from} → ${o.to}` : (o.from || o.to || '—')}
-                            {o.is_recurring && <span className="ml-1 text-blue-400">🔁</span>}
+                    <div key={o.id} className={`group px-4 py-3 hover:bg-slate-700/30 transition-colors border-l-4 ${STATUS_BORDER[o.status] || 'border-l-slate-600'}`}>
+                      <div className="flex items-start gap-3">
+                        {selectMode && (
+                          <input type="checkbox" checked={selected.has(o.id)} onChange={() => onToggleSelect(o.id)}
+                            className="accent-blue-500 w-5 h-5 shrink-0 cursor-pointer rounded-md mt-0.5" />
+                        )}
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          {/* Γραμμή 1: πελάτης */}
+                          <div className="flex items-center gap-2 min-w-0">
+                            {o.order_num && <span className="text-slate-500 text-xs font-mono shrink-0">#{o.order_num}</span>}
+                            <span className="text-white font-semibold text-sm truncate">{o.client || '—'}</span>
+                            {o.is_recurring && <span className="text-blue-400 text-xs shrink-0" title="Εβδομαδιαία επανάληψη">↻</span>}
+                            {invCount > 0 && <span className="text-xs text-blue-300 bg-blue-900/40 rounded-md px-1.5 py-0.5 shrink-0">{invCount} παραστ.</span>}
+                          </div>
+                          {/* Γραμμή 2: διαδρομή */}
+                          <p className="text-xs text-slate-400 flex items-center gap-1.5 min-w-0">
+                            <span className="text-slate-300 truncate max-w-[40%]" title={o.from || ''}>{fromTxt}</span>
+                            <span className="text-slate-600 shrink-0">→</span>
+                            <span className="truncate" title={toTxt}>{toTxt}</span>
                           </p>
+                          {/* Γραμμή 3: φορτίο, ημερομηνίες, φορτηγό */}
+                          <div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-xs">
+                            <span className="text-slate-300">{o.qty} {PAL_LABEL[o.pal] || o.pal}</span>
+                            <span className="flex items-center gap-1.5">
+                              <span className={ldm > TLDM ? 'text-red-400' : 'text-slate-300'}>{ldm.toFixed(1)} LDM</span>
+                              <span className="w-14 h-1.5 bg-slate-700 rounded-full overflow-hidden">
+                                <span className={`block h-full rounded-full ${ldm > TLDM ? 'bg-red-500' : pct >= 90 ? 'bg-green-500' : 'bg-blue-500'}`} style={{ width: `${pct}%` }} />
+                              </span>
+                            </span>
+                            {(ld || dd) && <span className="text-slate-400">{ld || '—'} <span className="text-slate-600">→</span> {dd || '—'}</span>}
+                            {o.truck && <span className="bg-slate-700 text-slate-200 rounded-md px-2 py-0.5 font-mono">{o.truck}</span>}
+                            {o.price > 0 && <span className="text-green-400 font-medium">€{o.price}</span>}
+                          </div>
                         </div>
-                        <div className="flex gap-1 shrink-0 sm:hidden">
-                          {o.truck && <button onClick={() => onWhatsApp(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-green-400 text-sm">📲</button>}
-                          <button onClick={() => onCreateInvoice(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400 text-sm relative" title="Νέο παραστατικό">
-                            📄{invoiceCounts[o.order_num] > 0 && <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-[9px] rounded-full w-4 h-4 flex items-center justify-center font-bold">{invoiceCounts[o.order_num]}</span>}
-                          </button>
-                          <button onClick={() => onDuplicate(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm" title="Αντιγραφή παραγγελίας">⧉</button>
-                          <button onClick={() => onEdit(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm">✏️</button>
-                          <button onClick={() => onDelete(o.id)} className="p-1.5 rounded-lg hover:bg-red-900/40 text-slate-400 hover:text-red-400 text-sm">🗑️</button>
+                        {/* Δεξιά: status + ενέργειες */}
+                        <div className="flex flex-col items-end gap-2 shrink-0">
+                          <button
+                            onClick={() => onCycleStatus(o)}
+                            className={`text-xs px-2.5 py-1 rounded-lg border transition-opacity hover:opacity-70 ${STATUS_COLORS[o.status] || 'bg-slate-700 text-slate-300 border-slate-600'}`}
+                            title="Κλικ για αλλαγή status"
+                          >{o.status}</button>
+                          <div className="flex gap-0.5">
+                            {o.truck && <button onClick={() => onWhatsApp(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-green-400 text-sm" title="Μήνυμα στον οδηγό">📲</button>}
+                            <div className="flex gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                              <button onClick={() => onCreateInvoice(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400 text-sm" title="Νέο παραστατικό">📄</button>
+                              <button onClick={() => onDuplicate(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm" title="Αντιγραφή παραγγελίας">⧉</button>
+                              <button onClick={() => onEdit(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm" title="Επεξεργασία">✏️</button>
+                              <button onClick={() => onDelete(o.id)} className="p-1.5 rounded-lg hover:bg-red-900/40 text-slate-400 hover:text-red-400 text-sm" title="Διαγραφή">🗑️</button>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2 flex-wrap text-xs sm:ml-auto sm:shrink-0">
-                        <span className="text-slate-300">{o.qty} {o.pal} · <span className={ldm > TLDM ? 'text-red-400' : 'text-slate-400'}>{ldm.toFixed(2)} LDM</span></span>
-                        {(o.load_date || o.rdy) && <span className="text-blue-300">📦 {(o.load_date || o.rdy).substring(0,10)}</span>}
-                        {o.delivery_date && <span className="text-green-300">🏁 {o.delivery_date.substring(0,10)}</span>}
-                        {o.truck && <span className="text-slate-400">🚚 {o.truck}</span>}
-                        {o.price > 0 && <span className="text-green-400 font-medium">€{o.price}</span>}
-                      </div>
-                      <div className="hidden sm:flex gap-1 shrink-0">
-                        {o.truck && <button onClick={() => onWhatsApp(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-green-400 text-sm">📲</button>}
-                        <button onClick={() => onCreateInvoice(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400 text-sm relative" title="Νέο παραστατικό">
-                          📄{invoiceCounts[o.order_num] > 0 && <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-[9px] rounded-full w-4 h-4 flex items-center justify-center font-bold">{invoiceCounts[o.order_num]}</span>}
-                        </button>
-                        <button onClick={() => onDuplicate(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm" title="Αντιγραφή παραγγελίας">⧉</button>
-                        <button onClick={() => onEdit(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm">✏️</button>
-                        <button onClick={() => onDelete(o.id)} className="p-1.5 rounded-lg hover:bg-red-900/40 text-slate-400 hover:text-red-400 text-sm">🗑️</button>
                       </div>
                     </div>
                   )
@@ -353,6 +372,12 @@ export default function Orders() {
   const toastTimer = useRef(null)
   const searchRef = useRef(null)
   const [selected, setSelected] = useState(new Set())  // επιλεγμένες παραγγελίες για ομαδοποίηση
+  const [selectMode, setSelectMode] = useState(false)  // εμφάνιση τετραγωνιδίων επιλογής
+
+  function toggleSelectMode() {
+    setSelectMode(v => !v)
+    setSelected(new Set())
+  }
 
   function toggleSelect(id) {
     setSelected(prev => {
@@ -903,6 +928,10 @@ export default function Orders() {
           >
             🗂 Dispatch {showDispatch ? '▲' : '▼'}
           </button>
+          <button onClick={toggleSelectMode}
+            className={`px-4 py-2 rounded-xl text-sm font-medium border transition-colors ${selectMode ? 'bg-blue-600 border-blue-500 text-white' : 'bg-slate-800 border-slate-600 text-slate-400 hover:text-white'}`}>
+            {selectMode ? '✓ Επιλογή' : 'Επιλογή'}
+          </button>
           <button onClick={() => { setParseText(''); setShowParseModal(true) }}
             className="bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-300 hover:text-white px-4 py-2 rounded-xl font-medium text-sm">
             📋 Από κείμενο
@@ -1120,6 +1149,7 @@ export default function Orders() {
         <GroupedOrders
           orders={filtered}
           groupBy={groupBy}
+          selectMode={selectMode}
           selected={selected}
           onToggleSelect={toggleSelect}
           onEdit={openEdit}
