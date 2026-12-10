@@ -528,10 +528,13 @@ export default function Orders() {
 
   async function handleSave() {
     const errs = validate(form)
+    if ((form._extra || []).some(x => x.client?.trim() && !x.ldm && !x.qty)) {
+      errs.extra = 'Βάλε LDM ή τεμάχια σε κάθε επιπλέον πελάτη'
+    }
     if (Object.keys(errs).length > 0) { setErrors(errs); return }
     setErrors({})
     setSaving(true)
-    const { id: _id, _show2, ...rest } = form
+    const { id: _id, _show2, _extra, ...rest } = form
     // Αν is_recurring=true και δεν έχει recurring_id, δημιούργησε ένα
     const recurringId = form.is_recurring
       ? (form.recurring_id || genUUID())
@@ -578,7 +581,27 @@ export default function Orders() {
         await supabase.from('orders').update({ is_recurring: false, recurring_id: null }).eq('recurring_id', form.recurring_id)
       }
     } else {
-      const { error } = await supabase.from('orders').insert([payload])
+      // Κύρια παραγγελία + μία παραγγελία για κάθε επιπλέον πελάτη (ίδια φίρμα/φορτηγό/ημερομηνίες)
+      const rows = [payload]
+      ;(_extra || []).filter(x => x.client?.trim()).forEach((x, i) => {
+        rows.push({
+          ...payload,
+          order_num: payload.order_num ? payload.order_num + i + 1 : null,
+          client: x.client,
+          recip: x.recip || '',
+          to: x.to || '',
+          pal: x.pal || 'E',
+          qty: parseFloat(x.qty) || 0,
+          pal2: 'E',
+          qty2: null,
+          ldm: parseFloat(x.ldm) || parseFloat(calcLdm(x.pal, x.qty)) || 0,
+          wgt: parseFloat(x.wgt) || 0,
+          price: parseFloat(x.price) || null,
+          is_recurring: false,
+          recurring_id: null,
+        })
+      })
+      const { error } = await supabase.from('orders').insert(rows)
       if (error) { console.error('Insert error:', error); setSaving(false); return }
     }
 
@@ -652,20 +675,20 @@ export default function Orders() {
       : mapsQuery ? `https://maps.google.com/?q=${encodeURIComponent(mapsQuery)}` : ''
     const rdy = o.rdy ? format(new Date(o.rdy), 'd MMM yyyy', { locale: el }) : '—'
     const msg = [
-      '*ΑΝΑΘΕΣΗ ΦΟΡΤΙΟΥ*', '',
-      '*Φίρμα:* ' + (o.firm || '-'),
-      addr ? '*Οδός:* ' + addr : null,
-      city ? '*Πόλη:* ' + city : null,
-      country ? '*Χώρα:* ' + country : null,
-      mapsUrl ? '*Maps:* ' + mapsUrl : null,
-      '',
-      '*ΦΟΡΤΙΟ*',
-      '*Παραλήπτης:* ' + (o.to || '-'),
-      '*Ετοιμότητα:* ' + rdy,
-      '*Παλέτες:* ' + (o.qty || '-') + ' ' + (o.pal || ''),
-      '*LDM:* ' + (parseFloat(o.ldm) || 0).toFixed(2),
-      o.wgt ? '*Βάρος:* ' + o.wgt + ' kg' : null,
-      o.tmp ? '*Θερμοκρασία:* ' + o.tmp : null,
+      'ΑΝΑΘΕΣΗ ΦΟΡΤΙΟΥ',
+      '─────────────────',
+      'Φίρμα: ' + (o.firm || '-'),
+      addr ? 'Οδός: ' + addr : null,
+      city ? 'Πόλη: ' + city : null,
+      country ? 'Χώρα: ' + country : null,
+      mapsUrl ? 'Maps: ' + mapsUrl : null,
+      '─────────────────',
+      'Παραλήπτης: ' + (o.to || '-'),
+      'Ετοιμότητα: ' + rdy,
+      'Παλέτες: ' + (o.qty || '-') + ' ' + (o.pal || ''),
+      'LDM: ' + (parseFloat(o.ldm) || 0).toFixed(2),
+      o.wgt ? 'Βάρος: ' + o.wgt + ' kg' : null,
+      o.tmp ? 'Θερμοκρασία: ' + o.tmp : null,
     ].filter(Boolean).join('\n')
     setMsgModal({ phone, msg })
   }
@@ -1070,6 +1093,57 @@ export default function Orders() {
                     ))}
                   </div>
                 </div>
+                {/* Επιπλέον πελάτες (groupage) — μόνο σε νέα παραγγελία */}
+                {!editing && (
+                  <div className="col-span-2 space-y-3">
+                    {(form._extra || []).map((x, i) => {
+                      const upd = patch => setForm(f => ({ ...f, _extra: f._extra.map((y, j) => j === i ? { ...y, ...patch } : y) }))
+                      return (
+                        <div key={i} className="bg-slate-700/40 border border-slate-600 rounded-2xl p-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-300 text-xs font-medium">Πελάτης {i + 2}</span>
+                            <button type="button" onClick={() => setForm(f => ({ ...f, _extra: f._extra.filter((_, j) => j !== i) }))}
+                              className="text-slate-500 hover:text-red-400 text-sm">✕</button>
+                          </div>
+                          <SearchableSelect
+                            value={x.client}
+                            onChange={v => upd({ client: v })}
+                            options={clients.map(c => c.name)}
+                            placeholder="Αναζήτηση πελάτη..."
+                          />
+                          <div className="grid grid-cols-2 gap-2">
+                            <input value={x.recip} onChange={e => upd({ recip: e.target.value })} placeholder="Παραλήπτης"
+                              className="bg-slate-700 border border-slate-600 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500" />
+                            <input value={x.to} onChange={e => upd({ to: e.target.value })} placeholder="Προς (διεύθυνση)"
+                              className="bg-slate-700 border border-slate-600 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500" />
+                          </div>
+                          <div className="flex gap-2 items-center flex-wrap">
+                            <select value={x.pal} onChange={e => upd({ pal: e.target.value, ldm: calcLdm(e.target.value, x.qty) })}
+                              className="bg-slate-700 border border-slate-600 rounded-xl px-2 py-2 text-white text-sm focus:outline-none focus:border-blue-500 w-28">
+                              {PAL_TYPES.map(p => <option key={p} value={p}>{PAL_LABEL[p]}</option>)}
+                            </select>
+                            <input type="number" min="0" value={x.qty} placeholder="Τεμ."
+                              onChange={e => upd({ qty: e.target.value, ldm: calcLdm(x.pal, e.target.value) })}
+                              className="bg-slate-700 border border-slate-600 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 w-20" />
+                            <input type="number" value={x.ldm} placeholder="LDM" onChange={e => upd({ ldm: e.target.value })}
+                              className="bg-slate-700 border border-slate-600 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 w-24" />
+                            <input type="number" value={x.wgt} placeholder="kg" onChange={e => upd({ wgt: e.target.value })}
+                              className="bg-slate-700 border border-slate-600 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 w-24" />
+                            <input type="number" value={x.price} placeholder="€" onChange={e => upd({ price: e.target.value })}
+                              className="bg-slate-700 border border-slate-600 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 w-24" />
+                          </div>
+                        </div>
+                      )
+                    })}
+                    {errors.extra && <p className="text-red-400 text-xs">{errors.extra}</p>}
+                    <button type="button"
+                      onClick={() => setForm(f => ({ ...f, _extra: [...(f._extra || []), { client: '', recip: '', to: '', pal: 'E', qty: '', ldm: '', wgt: '', price: '' }] }))}
+                      className="text-blue-400 hover:text-blue-300 text-sm font-medium">
+                      + Προσθήκη πελάτη (ίδια φόρτωση)
+                    </button>
+                  </div>
+                )}
+
                 <Field label="Ημ. Φόρτωσης *" name="load_date" type="date" value={form.load_date} onChange={handleChange} error={errors.load_date} />
                 <Field label="Ημ. Παράδοσης" name="delivery_date" type="date" value={form.delivery_date} onChange={handleChange} />
                 <Field label="Τιμή (€)" name="price" type="number" value={form.price} onChange={handleChange} />

@@ -1,11 +1,16 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
+// placeholder
 import { supabase } from '../lib/supabase'
 
 const EMPTY = { name: '', street: '', num: '', tk: '', city: '', country: 'Ιταλία', contact: '', phone: '', email: '', maps_link: '', notes: '' }
 
 // ── Google Places Autocomplete (μέσω /api/places proxy) ──
-function AddressAutocomplete({ onSelect }) {
-  const [query, setQuery]     = useState('')
+// Αν δοθεί value/onTextChange λειτουργεί ως controlled πεδίο (π.χ. Επωνυμία)
+function AddressAutocomplete({ onSelect, value, onTextChange, label, placeholder, hint, className = 'col-span-2' }) {
+  const controlled = value !== undefined
+  const [ownQuery, setOwnQuery] = useState('')
+  const query    = controlled ? value : ownQuery
+  const setQuery = controlled ? onTextChange : setOwnQuery
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
   const [open, setOpen]       = useState(false)
@@ -35,7 +40,9 @@ function AddressAutocomplete({ onSelect }) {
   }, [])
 
   async function pick(prediction) {
-    setQuery(prediction.description)
+    setQuery(controlled
+      ? (prediction.structured_formatting?.main_text || prediction.description)
+      : prediction.description)
     setOpen(false)
     setLoading(true)
     try {
@@ -63,15 +70,15 @@ function AddressAutocomplete({ onSelect }) {
   }
 
   return (
-    <div className="col-span-2 relative">
-      <label className="block text-xs text-slate-400 mb-1">🔍 Αναζήτηση διεύθυνσης (Google)</label>
+    <div className={`${className} relative`}>
+      <label className="block text-xs text-slate-400 mb-1">{label || '🔍 Αναζήτηση διεύθυνσης (Google)'}</label>
       <div className="relative">
         <input
           value={query}
           onChange={e => { setQuery(e.target.value); search(e.target.value) }}
           onFocus={() => results.length > 0 && setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 200)}
-          placeholder="π.χ. Via Roma 10, Milano..."
+          placeholder={placeholder || 'π.χ. Via Roma 10, Milano...'}
           className="w-full bg-slate-700 border border-blue-500/60 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-400 pr-8"
         />
         {loading && <span className="absolute right-3 top-2.5 text-slate-400 text-xs animate-pulse">⟳</span>}
@@ -88,7 +95,7 @@ function AddressAutocomplete({ onSelect }) {
           ))}
         </div>
       )}
-      <p className="text-slate-600 text-xs mt-1">Πληκτρολόγησε → επίλεξε για αυτόματη συμπλήρωση</p>
+      <p className="text-slate-600 text-xs mt-1">{hint || 'Πληκτρολόγησε → επίλεξε για αυτόματη συμπλήρωση'}</p>
     </div>
   )
 }
@@ -203,8 +210,14 @@ export default function Firms() {
             <div className="p-6">
               <h2 className="text-xl font-bold text-white mb-6">{editing ? '✏️ Επεξεργασία' : '➕ Νέα Φίρμα'}</h2>
               <div className="grid grid-cols-2 gap-4">
-                <FF label="Επωνυμία" name="name" value={form.name} onChange={handleChange} className="col-span-2" />
-                <AddressAutocomplete onSelect={fields => setForm(f => ({ ...f, ...fields }))} />
+                <AddressAutocomplete
+                  label="Επωνυμία (αναζήτηση Google)"
+                  placeholder="π.χ. Flechard..."
+                  hint="Πληκτρολόγησε επωνυμία → επίλεξε για αυτόματη συμπλήρωση διεύθυνσης"
+                  value={form.name}
+                  onTextChange={v => setForm(f => ({ ...f, name: v }))}
+                  onSelect={fields => setForm(f => ({ ...f, ...fields }))} />
+                <AddressAutocomplete onSelect={fields => setForm(f => ({ ...f, ...fields, name: f.name || fields.name || '' }))} />
                 <FF label="Οδός" name="street" value={form.street} onChange={handleChange} />
                 <FF label="Αριθμός" name="num" value={form.num} onChange={handleChange} />
                 <FF label="ΤΚ" name="tk" value={form.tk} onChange={handleChange} />
