@@ -122,26 +122,63 @@ function validate(form) {
 }
 
 // ── Grouped by client accordion ──────────────────────────────
-function GroupedOrders({ orders, onEdit, onDelete, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
+// Χρώμα αριστερής άκρης ανά status (literal strings για το Tailwind)
+const STATUS_BORDER = {
+  'Open':          'border-l-blue-500',
+  'Ανατεθειμένη': 'border-l-orange-500',
+  'Μεταφορά':     'border-l-green-500',
+  'Παράδοση':     'border-l-purple-500',
+  'Delivered':    'border-l-slate-600',
+}
+
+function groupKey(o, groupBy) {
+  if (groupBy === 'load') return o.load_id || `single-${o.id}`
+  if (groupBy === 'truck') return o.truck || 'Χωρίς φορτηγό'
+  if (groupBy === 'day') return (o.load_date || o.rdy || '').substring(0, 10) || 'Χωρίς ημερομηνία'
+  return o.client || '—'
+}
+
+function groupLabel(key, groupBy) {
+  if (groupBy === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(key)) {
+    try { return format(parseISO(key), 'EEEE d MMMM', { locale: el }) } catch { return key }
+  }
+  return key
+}
+
+function GroupedOrders({ orders, groupBy = 'client', onEdit, onDelete, onDuplicate, onCycleStatus, onWhatsApp, onCreateInvoice, invoiceCounts, STATUS_COLORS, TLDM }) {
   const [openClients, setOpenClients] = useState({})
 
-  // Ομαδοποίηση ανά πελάτη, διατηρώντας σειρά (πρώτα ο πελάτης που εμφανίστηκε πιο πρόσφατα)
+  // Ομαδοποίηση (ανά πελάτη / φορτηγό / ημέρα), διατηρώντας τη σειρά εμφάνισης
   const groups = []
   const seen = {}
   for (const o of orders) {
-    const key = o.client || '—'
+    const key = groupKey(o, groupBy)
     if (!seen[key]) { seen[key] = []; groups.push({ client: key, orders: seen[key] }) }
     seen[key].push(o)
+  }
+  if (groupBy === 'day') groups.sort((a, b) => a.client.localeCompare(b.client))
+
+  // Τίτλος φορτίου (groupage): Φίρμα · ημερομηνία · φορτηγό · αριθμός παραδόσεων
+  function loadTitle(gOrders) {
+    const f = gOrders[0]
+    const d = (f.load_date || f.rdy || '').substring(0, 10)
+    const dLabel = d ? format(parseISO(d), 'd MMM', { locale: el }) : ''
+    const trucks = [...new Set(gOrders.map(x => x.truck).filter(Boolean))]
+    return ['Φορτίο', f.firm, dLabel, trucks.length ? `🚚 ${trucks.join(', ')}` : null, `${gOrders.length} παραδόσεις`]
+      .filter(Boolean).join(' · ')
   }
 
   function toggle(client) {
     setOpenClients(prev => ({ ...prev, [client]: !prev[client] }))
   }
 
-  // Άνοιγμα αυτόματα αν υπάρχει μόνο ένας πελάτης
+  // Αλλαγή ομαδοποίησης → κλείσιμο όλων
+  useEffect(() => { setOpenClients({}) }, [groupBy])
+
+  // Άνοιγμα αυτόματα αν υπάρχει μόνο μία ομάδα
   useEffect(() => {
     if (groups.length === 1) setOpenClients({ [groups[0].client]: true })
-  }, [orders.length])
+  }, [orders.length, groupBy])
 
   return (
     <div className="space-y-2">
@@ -149,14 +186,18 @@ function GroupedOrders({ orders, onEdit, onDelete, onCycleStatus, onWhatsApp, on
         const isOpen = openClients[client] ?? false
         const totalLdm = gOrders.reduce((s, o) => s + (parseFloat(o.ldm) || 0), 0)
         const statuses = [...new Set(gOrders.map(o => o.status))]
+        const isLoad = groupBy === 'load' && gOrders.length > 1
+        const bare = groupBy === 'load' && gOrders.length === 1   // μονή παραγγελία: χωρίς επικεφαλίδα
+        const title = isLoad ? loadTitle(gOrders) : groupLabel(client, groupBy)
         return (
-          <div key={client} className="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden">
-            {/* Client header row */}
+          <div key={client} className={`bg-slate-800 border rounded-2xl overflow-hidden ${isLoad ? 'border-blue-700/60' : 'border-slate-700'}`}>
+            {/* Header row */}
+            {!bare && (
             <button
               onClick={() => toggle(client)}
               className="w-full flex items-center gap-3 px-4 py-3 hover:bg-slate-700/50 transition-colors text-left"
             >
-              <span className="text-white font-semibold text-sm flex-1 truncate">{client}</span>
+              <span className="text-white font-semibold text-sm flex-1 truncate">{title}</span>
               <div className="flex items-center gap-2 shrink-0">
                 {statuses.map(s => (
                   <span key={s} className={`text-xs px-1.5 py-0.5 rounded-md border ${STATUS_COLORS[s] || 'bg-slate-700 text-slate-300 border-slate-600'}`}>{s}</span>
@@ -165,14 +206,15 @@ function GroupedOrders({ orders, onEdit, onDelete, onCycleStatus, onWhatsApp, on
                 <span className="text-slate-500 text-sm">{isOpen ? '▲' : '▼'}</span>
               </div>
             </button>
+            )}
 
             {/* Orders list */}
-            {isOpen && (
-              <div className="border-t border-slate-700 divide-y divide-slate-700/60">
+            {(isOpen || bare) && (
+              <div className={`${bare ? '' : 'border-t border-slate-700'} divide-y divide-slate-700/60`}>
                 {gOrders.map(o => {
                   const ldm = parseFloat(o.ldm) || 0
                   return (
-                    <div key={o.id} className="px-3 py-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 hover:bg-slate-700/30 transition-colors">
+                    <div key={o.id} className={`px-3 py-2.5 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3 hover:bg-slate-700/30 transition-colors border-l-4 ${STATUS_BORDER[o.status] || 'border-l-slate-600'}`}>
                       <div className="flex items-center gap-2 min-w-0">
                         {o.order_num && <span className="text-slate-500 text-xs font-mono shrink-0">#{o.order_num}</span>}
                         <button
@@ -182,7 +224,8 @@ function GroupedOrders({ orders, onEdit, onDelete, onCycleStatus, onWhatsApp, on
                         >{o.status}</button>
                         <div className="flex-1 min-w-0">
                           <p className="text-slate-300 text-xs truncate">
-                            {o.firm && <span className="text-slate-400">{o.firm} · </span>}
+                            {groupBy !== 'client' && o.client && <span className="text-white font-medium">{o.client} · </span>}
+                            {o.firm && !isLoad && <span className="text-slate-400">{o.firm} · </span>}
                             {o.from && o.to ? `${o.from} → ${o.to}` : (o.from || o.to || '—')}
                             {o.is_recurring && <span className="ml-1 text-blue-400">🔁</span>}
                           </p>
@@ -192,6 +235,7 @@ function GroupedOrders({ orders, onEdit, onDelete, onCycleStatus, onWhatsApp, on
                           <button onClick={() => onCreateInvoice(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400 text-sm relative" title="Νέο παραστατικό">
                             📄{invoiceCounts[o.order_num] > 0 && <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-[9px] rounded-full w-4 h-4 flex items-center justify-center font-bold">{invoiceCounts[o.order_num]}</span>}
                           </button>
+                          <button onClick={() => onDuplicate(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm" title="Αντιγραφή παραγγελίας">⧉</button>
                           <button onClick={() => onEdit(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm">✏️</button>
                           <button onClick={() => onDelete(o.id)} className="p-1.5 rounded-lg hover:bg-red-900/40 text-slate-400 hover:text-red-400 text-sm">🗑️</button>
                         </div>
@@ -208,6 +252,7 @@ function GroupedOrders({ orders, onEdit, onDelete, onCycleStatus, onWhatsApp, on
                         <button onClick={() => onCreateInvoice(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400 text-sm relative" title="Νέο παραστατικό">
                           📄{invoiceCounts[o.order_num] > 0 && <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-[9px] rounded-full w-4 h-4 flex items-center justify-center font-bold">{invoiceCounts[o.order_num]}</span>}
                         </button>
+                        <button onClick={() => onDuplicate(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm" title="Αντιγραφή παραγγελίας">⧉</button>
                         <button onClick={() => onEdit(o)} className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white text-sm">✏️</button>
                         <button onClick={() => onDelete(o.id)} className="p-1.5 rounded-lg hover:bg-red-900/40 text-slate-400 hover:text-red-400 text-sm">🗑️</button>
                       </div>
@@ -299,8 +344,33 @@ export default function Orders() {
   const [sortBy, setSortBy] = useState('created')     // 'created' | 'load_date' | 'delivery_date'
   const [recurringDue, setRecurringDue] = useState([]) // παραγγελίες που χρειάζονται κλωνάρισμα
   const [cloningRecurring, setCloningRecurring] = useState(false)
+  const [groupBy, setGroupBy] = useState('load')     // 'load' | 'client' | 'truck' | 'day'
+  const [quick, setQuick] = useState('all')           // 'all' | 'today' | 'notruck'
+  const [toast, setToast] = useState(null)            // { msg, type }
+  const toastTimer = useRef(null)
+  const searchRef = useRef(null)
+
+  function notify(msg, type = 'ok') {
+    clearTimeout(toastTimer.current)
+    setToast({ msg, type })
+    toastTimer.current = setTimeout(() => setToast(null), 2500)
+  }
 
   useEffect(() => { loadAll() }, [])
+
+  // Συντομεύσεις: N = νέα παραγγελία, / = αναζήτηση, Esc = κλείσιμο παραθύρων
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key === 'Escape') { setShowModal(false); setShowParseModal(false); setMsgModal(null); return }
+      const tag = e.target?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (showModal || showParseModal || msgModal) return
+      if (e.code === 'KeyN') { e.preventDefault(); openNew() }
+      if (e.code === 'Slash') { e.preventDefault(); searchRef.current?.focus() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [orders, showModal, showParseModal, msgModal])
   useEffect(() => { if (!loading) loadOrders() }, [showDelivered])
 
   async function loadAll() {
@@ -387,7 +457,7 @@ export default function Orders() {
       // Δημιούργησε παραγγελίες +7 μέρες μέχρι να φτάσουμε σήμερα ή μετά
       let nextDate = plusWeek(lastDate)
       while (nextDate && nextDate <= todayStr) {
-        const { _id, id, created_at, updated_at, ...rest } = o
+        const { _id, id, created_at, updated_at, load_id, ...rest } = o
         const payload = {
           ...rest,
           status: 'Open',
@@ -448,6 +518,23 @@ export default function Orders() {
     // Αυτόματος επόμενος αριθμός παραγγελίας
     const maxNum = orders.reduce((m, o) => Math.max(m, o.order_num || 0), 0)
     setForm({ ...EMPTY, order_num: maxNum + 1 })
+    setErrors({})
+    setShowModal(true)
+  }
+
+  function duplicateOrder(o) {
+    const maxNum = orders.reduce((m, x) => Math.max(m, x.order_num || 0), 0)
+    setEditing(null)
+    setForm({
+      ...EMPTY,
+      order_num: maxNum + 1,
+      client: o.client || '', firm: o.firm || '', recip: o.recip || '',
+      from: o.from || '', to: o.to || '',
+      pal: o.pal || 'E', qty: o.qty || '', pal2: o.pal2 || 'E', qty2: o.qty2 || '',
+      ldm: o.ldm || '', wgt: o.wgt || '', tmp: o.tmp || '',
+      price: o.price || '', notes: o.notes || '',
+      _show2: !!o.qty2,
+    })
     setErrors({})
     setShowModal(true)
   }
@@ -568,9 +655,10 @@ export default function Orders() {
       payload.ldm = parseFloat(calcLdm(payload.pal, payload.qty)) || 0
     }
 
+    let savedMsg = 'Αποθηκεύτηκε'
     if (editing) {
       const { error } = await supabase.from('orders').update(payload).eq('id', editing)
-      if (error) { console.error('Update error:', error); setSaving(false); return }
+      if (error) { console.error('Update error:', error); notify('Σφάλμα αποθήκευσης', 'err'); setSaving(false); return }
       // Αν ξεπατήθηκε το recurring → διαγραφή μελλοντικών
       if (form._disableRecurring && form.recurring_id) {
         const todayStr = today()
@@ -601,8 +689,25 @@ export default function Orders() {
           recurring_id: null,
         })
       })
-      const { error } = await supabase.from('orders').insert(rows)
-      if (error) { console.error('Insert error:', error); setSaving(false); return }
+      // Κοινός κωδικός φορτίου ώστε να εμφανίζονται μαζί (groupage)
+      if (rows.length > 1) {
+        const loadId = genUUID()
+        rows.forEach(r => { r.load_id = loadId })
+      }
+      let { error } = await supabase.from('orders').insert(rows)
+      // Αν λείπει η στήλη load_id στη βάση, αποθήκευση χωρίς αυτή
+      let noLoadCol = false
+      if (error && /load_id/i.test(error.message || '')) {
+        rows.forEach(r => { delete r.load_id })
+        noLoadCol = true
+        ;({ error } = await supabase.from('orders').insert(rows))
+      }
+      if (error) { console.error('Insert error:', error); notify('Σφάλμα αποθήκευσης', 'err'); setSaving(false); return }
+      if (rows.length > 1) {
+        savedMsg = noLoadCol
+          ? `Δημιουργήθηκαν ${rows.length} παραγγελίες (χωρίς ομαδοποίηση: λείπει η στήλη load_id)`
+          : `Δημιουργήθηκε φορτίο με ${rows.length} παραδόσεις`
+      }
     }
 
     // Κανόνας 4: delivery_date + truck → auto avail Διαθέσιμο στο "to"
@@ -622,12 +727,14 @@ export default function Orders() {
     setSaving(false)
     setShowModal(false)
     await loadOrders()
+    notify(savedMsg)
   }
 
   async function handleDelete(id) {
     if (!confirm('Διαγραφή παραγγελίας;')) return
     await supabase.from('orders').delete().eq('id', id)
     loadOrders()
+    notify('Η παραγγελία διαγράφηκε')
   }
 
   async function cycleStatus(o) {
@@ -711,7 +818,10 @@ export default function Orders() {
     const q = search.toLowerCase()
     const matchSearch = !q || [o.client, o.firm, o.from, o.to, o.truck].some(v => v?.toLowerCase().includes(q))
     const matchMonth  = !filterMonth || (o.load_date || o.rdy || '').startsWith(filterMonth)
-    return matchStatus && matchTemp && matchSearch && matchMonth
+    const matchQuick  = quick === 'all'
+      || (quick === 'today' && (o.load_date || o.rdy || '').startsWith(format(new Date(), 'yyyy-MM-dd')))
+      || (quick === 'notruck' && !o.truck)
+    return matchStatus && matchTemp && matchSearch && matchMonth && matchQuick
   }).sort((a, b) => {
     if (sortBy === 'load_date') {
       const da = a.load_date || a.rdy || ''
@@ -731,6 +841,22 @@ export default function Orders() {
     orders.some(o => o.truck === t.tr && o.status !== 'Delivered')
   )
   const unassignedOrders = orders.filter(o => !o.truck || o.status === 'Open')
+
+  // Σύνοψη & μετρητές για chips
+  const todayStr = format(new Date(), 'yyyy-MM-dd')
+  const count = {
+    all:      orders.length,
+    Open:     orders.filter(o => o.status === 'Open').length,
+    assigned: orders.filter(o => o.status === 'Ανατεθειμένη').length,
+    Delivered:orders.filter(o => o.status === 'Delivered').length,
+    today:    orders.filter(o => (o.load_date || o.rdy || '').startsWith(todayStr)).length,
+    notruck:  orders.filter(o => !o.truck).length,
+  }
+  const filteredLdm = filtered.reduce((s, o) => s + (parseFloat(o.ldm) || 0), 0)
+
+  const chip = (active) =>
+    `px-3 py-1.5 rounded-xl text-sm font-medium border transition-colors shrink-0 ${
+      active ? 'bg-blue-600 border-blue-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white hover:border-slate-500'}`
 
   return (
     <div className="p-4 md:p-6 space-y-4">
@@ -832,25 +958,52 @@ export default function Orders() {
         </div>
       )}
 
+      {/* Σύνοψη */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+        {[
+          { label: 'Παραγγελίες', value: filtered.length, color: 'text-white' },
+          { label: 'Χωρίς φορτηγό', value: count.notruck, color: count.notruck > 0 ? 'text-orange-300' : 'text-slate-300' },
+          { label: 'Φορτώνουν σήμερα', value: count.today, color: 'text-blue-300' },
+          { label: 'Σύνολο LDM', value: filteredLdm.toFixed(1), color: 'text-green-300' },
+        ].map(s => (
+          <div key={s.label} className="bg-slate-800 border border-slate-700 rounded-2xl px-4 py-2.5">
+            <p className="text-slate-500 text-xs">{s.label}</p>
+            <p className={`text-xl font-bold ${s.color}`}>{s.value}</p>
+          </div>
+        ))}
+      </div>
+
       {/* Filters */}
       <div className="space-y-2">
         {/* Search — full width */}
         <input
+          ref={searchRef}
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="🔍 Αναζήτηση..."
+          placeholder="🔍 Αναζήτηση...   (πλήκτρο /)"
           className="bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-white text-sm w-full focus:outline-none focus:border-blue-500"
         />
+        {/* Chips status */}
+        <div className="flex gap-2 items-center overflow-x-auto pb-1 scrollbar-none">
+          <button onClick={() => { setFilterStatus('all'); setQuick('all') }}
+            className={chip(filterStatus === 'all' && quick === 'all')}>Όλες · {count.all}</button>
+          <button onClick={() => { setFilterStatus('Open'); setQuick('all') }}
+            className={chip(filterStatus === 'Open')}>Open · {count.Open}</button>
+          <button onClick={() => { setFilterStatus('Ανατεθειμένη'); setQuick('all') }}
+            className={chip(filterStatus === 'Ανατεθειμένη')}>Ανατεθειμένες · {count.assigned}</button>
+          <span className="text-slate-700 shrink-0">|</span>
+          <button onClick={() => setQuick(q => q === 'today' ? 'all' : 'today')}
+            className={chip(quick === 'today')}>Σήμερα · {count.today}</button>
+          <button onClick={() => setQuick(q => q === 'notruck' ? 'all' : 'notruck')}
+            className={chip(quick === 'notruck')}>Χωρίς φορτηγό · {count.notruck}</button>
+          <span className="text-slate-700 shrink-0">|</span>
+          <span className="text-slate-500 text-xs shrink-0">Ομαδοποίηση:</span>
+          {[['load', 'Φορτίο'], ['client', 'Πελάτης'], ['truck', 'Φορτηγό'], ['day', 'Ημέρα']].map(([k, l]) => (
+            <button key={k} onClick={() => setGroupBy(k)} className={chip(groupBy === k)}>{l}</button>
+          ))}
+        </div>
         {/* Dropdowns — horizontal scroll on mobile */}
         <div className="flex gap-2 items-center overflow-x-auto pb-1 scrollbar-none">
-          <select
-            value={filterStatus}
-            onChange={e => setFilterStatus(e.target.value)}
-            className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 shrink-0"
-          >
-            <option value="all">Όλες</option>
-            {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
           <select
             value={filterTemp}
             onChange={e => setFilterTemp(e.target.value)}
@@ -919,14 +1072,23 @@ export default function Orders() {
       )}
 
       {loading ? (
-        <p className="text-slate-400">Φόρτωση...</p>
+        <div className="space-y-2">
+          {[0, 1, 2, 3].map(i => <div key={i} className="h-14 bg-slate-800 border border-slate-700 rounded-2xl animate-pulse" />)}
+        </div>
       ) : filtered.length === 0 ? (
-        <p className="text-slate-500">Δεν βρέθηκαν παραγγελίες</p>
+        <div className="bg-slate-800/50 border border-dashed border-slate-700 rounded-2xl py-12 text-center space-y-3">
+          <p className="text-slate-400">Δεν βρέθηκαν παραγγελίες</p>
+          <button onClick={openNew} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-sm font-medium">
+            + Νέα Παραγγελία
+          </button>
+        </div>
       ) : (
         <GroupedOrders
           orders={filtered}
+          groupBy={groupBy}
           onEdit={openEdit}
           onDelete={handleDelete}
+          onDuplicate={duplicateOrder}
           onCycleStatus={cycleStatus}
           onWhatsApp={openWhatsApp}
           onCreateInvoice={createInvoiceFromOrder}
@@ -1139,7 +1301,7 @@ export default function Orders() {
                     <button type="button"
                       onClick={() => setForm(f => ({ ...f, _extra: [...(f._extra || []), { client: '', recip: '', to: '', pal: 'E', qty: '', ldm: '', wgt: '', price: '' }] }))}
                       className="text-blue-400 hover:text-blue-300 text-sm font-medium">
-                      + Προσθήκη πελάτη (ίδια φόρτωση)
+                      + Προσθήκη παράδοσης στο ίδιο φορτίο (groupage)
                     </button>
                   </div>
                 )}
@@ -1230,6 +1392,14 @@ export default function Orders() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── Toast ── */}
+      {toast && (
+        <div className={`fixed bottom-5 right-5 z-[60] px-4 py-2.5 rounded-xl text-sm font-medium shadow-2xl border ${
+          toast.type === 'err' ? 'bg-red-900/90 border-red-700 text-red-100' : 'bg-slate-800 border-green-700 text-green-300'}`}>
+          {toast.type === 'err' ? '' : '✓ '}{toast.msg}
         </div>
       )}
 
