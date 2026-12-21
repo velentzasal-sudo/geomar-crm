@@ -86,6 +86,8 @@ export default function Dashboard() {
   const [clients,  setClients]  = useState([])
   const [payments, setPayments] = useState([])
   const [memo,     setMemo]     = useState('')
+  const [showOverdue, setShowOverdue] = useState(false)
+  const [showPayPanel, setShowPayPanel] = useState(false)
   const [memoId,   setMemoId]   = useState(null)
   const [loading,  setLoading]  = useState(true)
   const [trucks,   setTrucks]   = useState([])
@@ -276,6 +278,25 @@ export default function Dashboard() {
   })
 
   const totalPending = payments.reduce((s,p) => s + (parseFloat(p.amount)||0), 0)
+  const isOverduePay = p => p.due_date && isPast(parseISO(p.due_date)) && !isToday(parseISO(p.due_date))
+  const overduePays  = payments.filter(isOverduePay)
+  const weekPays     = payments.filter(p => !isOverduePay(p))
+  const sumPays      = arr => arr.reduce((s,p) => s + (parseFloat(p.amount)||0), 0)
+  const PayRow = ({ p, overdue }) => (
+    <button
+      onClick={() => navigate(p.client_id ? `/clients?open=${p.client_id}` : '/clients')}
+      className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-left transition-colors bg-slate-700/40 hover:bg-slate-700/70">
+      <div className="min-w-0">
+        <p className="text-white text-sm font-medium truncate">{p.client_name}</p>
+        {p.notes && <p className="text-slate-400 text-xs truncate">{p.notes}</p>}
+      </div>
+      <div className="text-right shrink-0 ml-3">
+        <p className="text-green-400 text-sm font-bold">€{(parseFloat(p.amount)||0).toLocaleString('el-GR', { minimumFractionDigits: 2 })}</p>
+        {p.due_date && <p className={`text-xs ${overdue ? 'text-rose-300/80' : 'text-slate-400'}`}>{format(parseISO(p.due_date), 'd MMM', { locale: el })}</p>}
+      </div>
+    </button>
+  )
+  const eur          = n => '€' + n.toLocaleString('el-GR', { minimumFractionDigits: 2 })
   const hasAlerts = cardsOverdue.length > 0 || overduePayments.length > 0
 
   // Map center: Ιόνιο (ανάμεσα Ελλάδα-Ιταλία)
@@ -442,42 +463,53 @@ export default function Dashboard() {
 
       {/* ── 6. ΕΚΚΡΕΜΕΙΣ ΠΛΗΡΩΜΕΣ + ΚΑΡΤΕΛΕΣ ── */}
       {(payments.length > 0 || cardsSoon.length > 0) && (
-        <div className="bg-amber-950/40 border border-amber-700/40 rounded-2xl p-4">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-amber-400 font-semibold text-xs uppercase tracking-wide">⏰ Επόμενες 7 ημέρες</p>
-            {payments.length > 0 && <span className="text-amber-400 font-bold text-sm">€{totalPending.toLocaleString('el-GR', { minimumFractionDigits: 2 })}</span>}
-          </div>
+        <div className="bg-slate-800 border border-slate-700 rounded-2xl p-4">
+          <button onClick={() => setShowPayPanel(v => !v)}
+            className={`w-full flex items-center justify-between text-left ${showPayPanel ? 'mb-3' : ''}`}>
+            <p className="text-slate-300 font-semibold text-xs uppercase tracking-wide">
+              ⏰ Επόμενες πληρωμές · {payments.length + cardsSoon.length}
+            </p>
+            <span className="text-slate-100 font-bold text-sm">
+              {payments.length > 0 && <>{eur(totalPending)} </>}
+              <span className="text-slate-500 text-xs ml-1">{showPayPanel ? '▲' : '▼'}</span>
+            </span>
+          </button>
+          {showPayPanel && (
           <div className="space-y-1.5 max-h-64 overflow-y-auto">
             {/* Καρτέλες */}
             {cardsSoon.map(c => (
-              <div key={c.id} className="flex justify-between bg-amber-900/20 rounded-xl px-3 py-2">
+              <div key={c.id} className="flex justify-between bg-slate-700/40 rounded-xl px-3 py-2">
                 <span className="text-slate-200 text-sm truncate">📅 {c.name}</span>
-                <span className="text-amber-400 text-xs shrink-0 ml-2">{format(parseISO(c.next_card_date), 'EEE d MMM', { locale: el })}</span>
+                <span className="text-slate-400 text-xs shrink-0 ml-2">{format(parseISO(c.next_card_date), 'EEE d MMM', { locale: el })}</span>
               </div>
             ))}
-            {/* Πληρωμές */}
-            {payments.map(p => {
-              const overdue = p.due_date && isPast(parseISO(p.due_date)) && !isToday(parseISO(p.due_date))
-              return (
-                <button key={p.id}
-                  onClick={() => navigate(p.client_id ? `/clients?open=${p.client_id}` : '/clients')}
-                  className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${overdue ? 'bg-red-900/20 hover:bg-red-900/40' : 'bg-amber-900/20 hover:bg-amber-900/40'}`}>
-                  <div className="min-w-0">
-                    <p className="text-white text-sm font-medium truncate">{p.client_name}</p>
-                    {p.notes && <p className="text-slate-400 text-xs truncate">{p.notes}</p>}
-                  </div>
-                  <div className="text-right shrink-0 ml-3">
-                    <p className="text-green-400 text-sm font-bold">€{(parseFloat(p.amount)||0).toLocaleString('el-GR', { minimumFractionDigits: 2 })}</p>
-                    {p.due_date && (
-                      <p className={`text-xs ${overdue ? 'text-red-400 font-medium' : 'text-slate-400'}`}>
-                        {overdue ? '⚠️ ' : ''}{format(parseISO(p.due_date), 'd MMM', { locale: el })}
-                      </p>
-                    )}
-                  </div>
+            {/* Εκπρόθεσμες (συμπτυγμένες) */}
+            {overduePays.length > 0 && (
+              <div className="rounded-xl border border-slate-700 overflow-hidden">
+                <button onClick={() => setShowOverdue(v => !v)}
+                  className="w-full flex items-center justify-between px-3 py-2 bg-slate-700/40 hover:bg-slate-700/70 text-left">
+                  <span className="text-slate-300 text-sm">
+                    <span className="inline-block w-2 h-2 rounded-full bg-rose-400/70 mr-2 align-middle"></span>
+                    Εκπρόθεσμες · {overduePays.length}
+                  </span>
+                  <span className="text-slate-300 text-sm font-semibold">{eur(sumPays(overduePays))} <span className="text-slate-500 text-xs ml-1">{showOverdue ? '▲' : '▼'}</span></span>
                 </button>
-              )
-            })}
+                {showOverdue && (
+                  <div className="space-y-1 p-1.5">
+                    {overduePays.map(p => <PayRow key={p.id} p={p} overdue />)}
+                  </div>
+                )}
+              </div>
+            )}
+            {/* Αυτή την εβδομάδα */}
+            {weekPays.length > 0 && (
+              <>
+                {overduePays.length > 0 && <p className="text-slate-500 text-[11px] uppercase tracking-wide pt-1 px-1">Αυτή την εβδομάδα · {eur(sumPays(weekPays))}</p>}
+                {weekPays.map(p => <PayRow key={p.id} p={p} />)}
+              </>
+            )}
           </div>
+          )}
         </div>
       )}
 
