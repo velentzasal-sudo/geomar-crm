@@ -88,6 +88,7 @@ export default function Dashboard() {
   const [memo,     setMemo]     = useState('')
   const [showOverdue, setShowOverdue] = useState(false)
   const [showPayPanel, setShowPayPanel] = useState(false)
+  const [showAlerts, setShowAlerts] = useState(false)
   const [memoId,   setMemoId]   = useState(null)
   const [loading,  setLoading]  = useState(true)
   const [trucks,   setTrucks]   = useState([])
@@ -442,22 +443,37 @@ export default function Dashboard() {
 
       {/* ── 5. ALERTS ── */}
       {hasAlerts && (
-        <div className="bg-red-950/60 border border-red-700/70 rounded-2xl p-4">
-          <p className="text-red-300 font-bold text-xs uppercase tracking-wide mb-2">🚨 Απαιτείται ενέργεια</p>
-          <div className="space-y-1.5">
-            {cardsOverdue.map(c => (
-              <div key={c.id} className="flex items-center justify-between bg-red-900/30 rounded-xl px-3 py-2">
-                <span className="text-white text-sm">📅 <span className="font-semibold">{c.name}</span></span>
-                <span className="text-red-400 text-xs font-medium shrink-0 ml-2">{format(parseISO(c.next_card_date), 'd MMM', { locale: el })}</span>
-              </div>
-            ))}
-            {overduePayments.map(p => (
-              <div key={p.id} className="flex items-center justify-between bg-red-900/30 rounded-xl px-3 py-2">
-                <span className="text-white text-sm">💰 <span className="font-semibold">{p.client_name}</span></span>
-                <span className="text-red-400 text-xs font-medium shrink-0 ml-2">€{(parseFloat(p.amount)||0).toLocaleString('el-GR')} · {format(parseISO(p.due_date), 'd MMM', { locale: el })}</span>
-              </div>
-            ))}
-          </div>
+        <div className="bg-slate-800 border border-slate-700 border-l-4 border-l-rose-400/70 rounded-2xl p-4">
+          <button onClick={() => setShowAlerts(v => !v)}
+            className={`w-full flex items-center justify-between text-left ${showAlerts ? 'mb-3' : ''}`}>
+            <p className="text-slate-200 font-semibold text-xs uppercase tracking-wide">
+              <span className="inline-block w-2 h-2 rounded-full bg-rose-400/80 mr-2 align-middle"></span>
+              Απαιτείται ενέργεια · {cardsOverdue.length + overduePayments.length}
+            </p>
+            <span className="text-slate-300 text-sm font-semibold">
+              {overduePayments.length > 0 && <>{eur(sumPays(overduePayments))} </>}
+              <span className="text-slate-500 text-xs ml-1">{showAlerts ? '▲' : '▼'}</span>
+            </span>
+          </button>
+          {showAlerts && (
+            <div className="space-y-1.5 max-h-72 overflow-y-auto">
+              {cardsOverdue.map(c => (
+                <div key={c.id} className="flex items-center justify-between bg-slate-700/40 rounded-xl px-3 py-2 gap-3">
+                  <span className="text-slate-100 text-sm truncate">📅 {c.name}</span>
+                  <span className="text-rose-300/80 text-xs shrink-0">{format(parseISO(c.next_card_date), 'd MMM', { locale: el })}</span>
+                </div>
+              ))}
+              {overduePayments.map(p => (
+                <div key={p.id} className="flex items-center justify-between bg-slate-700/40 rounded-xl px-3 py-2 gap-3">
+                  <span className="text-slate-100 text-sm truncate">💰 {p.client_name}</span>
+                  <span className="text-xs shrink-0 text-slate-300">
+                    <span className="text-green-400 font-semibold">{eur(parseFloat(p.amount)||0)}</span>
+                    <span className="text-rose-300/80"> · {format(parseISO(p.due_date), 'd MMM', { locale: el })}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
