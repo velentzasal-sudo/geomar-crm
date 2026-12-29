@@ -262,6 +262,9 @@ export default function Ferries() {
   const [bookings, setBookings]         = useState([])
   const [summaries, setSummaries]       = useState([])
   const [showSummary, setShowSummary]   = useState(false)
+  const [settlements, setSettlements]   = useState([])      // πληρωμές προς εταιρείες ανά μήνα
+  const [settleOk, setSettleOk]         = useState(true)    // false αν δεν υπάρχει ο πίνακας ferry_settlements
+  const [showDebt, setShowDebt]         = useState(true)
   const [trucks, setTrucks]             = useState([])
   const [loading, setLoading]           = useState(true)
   const [current, setCurrent]           = useState(new Date())
@@ -313,6 +316,8 @@ export default function Ferries() {
     setLoading(true)
     const { data } = await supabase.from('ferries').select('*').order('departure')
     // Οι μηνιαίες συνόψεις (route «Σύνοψη …») μετράνε στο Στόλο, όχι στο ημερολόγιο
+    const { data: st, error: stErr } = await supabase.from('ferry_settlements').select('*')
+    if (stErr) setSettleOk(false); else { setSettleOk(true); setSettlements(st || []) }
     const isSum = b => (b.route || '').startsWith('Σύνοψη')
     setBookings((data || []).filter(b => !isSum(b)))
     setSummaries((data || []).filter(isSum))
@@ -348,6 +353,36 @@ export default function Ferries() {
   const monthSummaries = summaries.filter(b => b.departure >= monthDs && b.departure <= monthDe)
   const sumTotal   = monthSummaries.reduce((s, b) => s + (parseFloat(b.total_cost) || 0), 0)
   const sumTickets = monthSummaries.reduce((s, b) => s + (parseInt(b.tickets) || 1), 0)
+  // ── Οφειλές προς εταιρείες ανά μήνα ──
+  const coKey = c => (c === 'Blue Star' ? 'Blue Star' : (c === 'Hellenic Ferry Services' || c === 'Hellenic Sea Ferries') ? 'Hellenic Ferry Services' : null)
+  const debtMonths = (() => {
+    const map = {}
+    ;[...bookings, ...summaries].forEach(b => {
+      const k = coKey(b.company); const m = (b.departure || '').substring(0, 7)
+      const cost = parseFloat(b.total_cost) || 0
+      if (!k || !m || !cost) return
+      map[m] = map[m] || { 'Blue Star': 0, 'Hellenic Ferry Services': 0, tickets: 0 }
+      map[m][k] += cost
+      map[m].tickets += parseInt(b.tickets) || 1
+    })
+    return Object.entries(map).sort((a, b) => b[0].localeCompare(a[0]))
+  })()
+  const isPaid = (m, c) => settlements.some(x => x.month === m && x.company === c && x.paid)
+  const owed = { 'Blue Star': 0, 'Hellenic Ferry Services': 0 }
+  debtMonths.forEach(([m, v]) => COMPANIES.forEach(c => { if (!isPaid(m, c)) owed[c] += v[c] }))
+  async function togglePaid(m, c) {
+    const existing = settlements.find(x => x.month === m && x.company === c)
+    const paid = !(existing && existing.paid)
+    const row = { month: m, company: c, paid, paid_at: paid ? new Date().toISOString() : null }
+    const { error } = existing
+      ? await supabase.from('ferry_settlements').update(row).eq('id', existing.id)
+      : await supabase.from('ferry_settlements').insert([row])
+    if (error) { alert('Δεν αποθηκεύτηκε: ' + error.message); return }
+    const { data } = await supabase.from('ferry_settlements').select('*')
+    setSettlements(data || [])
+  }
+  const fmtEur = n => n.toLocaleString('el-GR', { minimumFractionDigits: 2 }) + ' €'
+  const monthName = m => { const [y, mo] = m.split('-'); return new Date(parseInt(y), parseInt(mo) - 1, 1).toLocaleDateString('el-GR', { month: 'long', year: 'numeric' }) }
   const monthTotal = monthBookings.reduce((sum, b) => sum + (parseFloat(b.total_cost) || 0), 0) + sumTotal
   const companyTotals = Object.fromEntries(
     COMPANIES.map(c => [c, monthBookings.filter(b => b.company === c).reduce((s, b) => s + (parseFloat(b.total_cost)||0), 0)])
@@ -594,6 +629,63 @@ export default function Ferries() {
           <p className="text-slate-500 text-xs mt-0.5">εισιτήρια μηνός</p>
         </div>
       </div>
+
+      {/* Οφειλές προς εταιρείες + ιστορικό ανά μήνα */}
+      {debtMonths.length > 0 && (
+        <div className="bg-slate-800 border border-slate-700 rounded-2xl p-4">
+          <button onClick={() => setShowDebt(v => !v)} className="w-full flex items-center justify-between text-left gap-3 flex-wrap">
+            <p className="text-slate-300 font-semibold text-xs uppercase tracking-wide">💶 Χρωστάμε</p>
+            <span className="text-sm font-bold">
+              <span className="text-cyan-300">Blue Star {fmtEur(owed['Blue Star'])}</span>
+              <span className="text-slate-600 mx-2">·</span>
+              <span className="text-blue-300">Hellenic {fmtEur(owed['Hellenic Ferry Services'])}</span>
+              <span className="text-slate-500 text-xs ml-2">{showDebt ? '▲' : '▼'}</span>
+            </span>
+          </button>
+          {showDebt && (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-slate-500 text-xs uppercase tracking-wide border-b border-slate-700">
+                    <th className="text-left pb-2 pr-3">Μήνας</th>
+                    <th className="text-right pb-2 pr-3">Blue Star</th>
+                    <th className="text-right pb-2 pr-3">Hellenic</th>
+                    <th className="text-right pb-2 pr-3">Σύνολο</th>
+                    <th className="text-right pb-2">Εισ.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {debtMonths.map(([m, v]) => (
+                    <tr key={m} className="border-b border-slate-700/50 hover:bg-slate-700/30">
+                      <td className="py-1.5 pr-3">
+                        <button onClick={() => { const [y, mo] = m.split('-'); setCurrent(new Date(parseInt(y), parseInt(mo) - 1, 1)) }}
+                          className="text-white capitalize hover:text-blue-300 text-left" title="Άνοιγμα στο ημερολόγιο">{monthName(m)}</button>
+                      </td>
+                      {COMPANIES.slice().reverse().map(c => {
+                        const paid = isPaid(m, c)
+                        return (
+                          <td key={c} className="py-1.5 pr-3 text-right">
+                            <span className={paid ? 'text-slate-500 line-through' : 'text-white font-medium'}>{fmtEur(v[c])}</span>
+                            {settleOk && v[c] > 0 && (
+                              <button onClick={() => togglePaid(m, c)}
+                                className={`ml-2 text-xs px-1.5 py-0.5 rounded-md border ${paid ? 'bg-green-900/40 border-green-700 text-green-300' : 'bg-slate-700 border-slate-600 text-slate-400 hover:text-white'}`}>
+                                {paid ? '✓ πληρώθηκε' : 'πληρώθηκε;'}
+                              </button>
+                            )}
+                          </td>
+                        )
+                      })}
+                      <td className="py-1.5 pr-3 text-right text-green-400 font-semibold">{fmtEur(v['Blue Star'] + v['Hellenic Ferry Services'])}</td>
+                      <td className="py-1.5 text-right text-slate-400">{v.tickets}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {!settleOk && <p className="text-amber-400 text-xs mt-2">Για να σημειώνεις «πληρώθηκε», τρέξε το SQL του πίνακα ferry_settlements στο Supabase.</p>}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Σύνοψη εισιτηρίων ανά φορτηγό (μηνιαία σύνολα χωρίς ημερομηνίες) */}
       {monthSummaries.length > 0 && (
