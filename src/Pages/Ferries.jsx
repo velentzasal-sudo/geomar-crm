@@ -285,7 +285,8 @@ export default function Ferries() {
   async function loadAll() {
     setLoading(true)
     const { data } = await supabase.from('ferries').select('*').order('departure')
-    setBookings(data || [])
+    // Οι μηνιαίες συνόψεις (route «Σύνοψη …») μετράνε στο Στόλο, όχι στο ημερολόγιο
+    setBookings((data || []).filter(b => !(b.route || '').startsWith('Σύνοψη')))
     setLoading(false)
   }
 

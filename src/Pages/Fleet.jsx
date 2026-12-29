@@ -9,8 +9,9 @@ const EMPTY_TRUCK = { tr: '', tractor: '', trailer1: '', trailer2: null, driver:
 
 // Κανονικοποίηση πινακίδας: αφαίρεση παυλών/κενών, uppercase
 // ΙΑΒ-1808 === ΙΑΒ1808 === ιαβ 1808
+const LATIN_TO_GREEK = { A:'Α', B:'Β', E:'Ε', H:'Η', I:'Ι', K:'Κ', M:'Μ', N:'Ν', O:'Ο', P:'Ρ', T:'Τ', X:'Χ', Y:'Υ', Z:'Ζ' }
 function normPlate(p) {
-  return (p || '').replace(/[-\s]/g, '').toUpperCase()
+  return (p || '').replace(/[-\s]/g, '').toUpperCase().replace(/[A-Z]/g, c => LATIN_TO_GREEK[c] || c)
 }
 
 
@@ -90,7 +91,7 @@ export default function Fleet() {
       supabase.from('orders')
         .select('id,client,from,to,status,rdy,load_date,delivery_date,truck,ldm,qty,pal,notes')
         .order('load_date', { ascending: false }),
-      supabase.from('ferries').select('truck,total_cost,departure,route,company'),
+      supabase.from('ferries').select('truck,total_cost,departure,route,company,tickets'),
     ])
     const trucks = t || []
     setTrucks(trucks)
@@ -381,7 +382,7 @@ export default function Fleet() {
                                       ) : null
                                     })}
                                     <div className="flex items-center justify-between text-xs pl-1">
-                                      <span className="text-slate-600">{mFerries.length} εισιτήρια</span>
+                                      <span className="text-slate-600">{mFerries.reduce((s, f) => s + (parseInt(f.tickets) || 1), 0)} εισιτήρια</span>
                                     </div>
                                   </div>
                                 )
