@@ -9,8 +9,13 @@ const SHEET_COMPANY = {
   'HELLENIC FERRY SERVICES': 'Hellenic Ferry Services',
 }
 
+// Φύλλο του νέου format (Ημερομηνία | Δρομολόγιο | Πινακίδα | Εταιρεία | Πελάτης | Κόστος) έχει επικεφαλίδα «Ημερομηνία» στο A1.
+// Φύλλο του παλιού karabia.xls με το ίδιο όνομα εταιρείας ΔΕΝ έχει.
+const isNewFormatSheet = (wb, name) => String(wb.Sheets[name]?.A1?.v || '').trim() === 'Ημερομηνία'
+const isLegacySheet = (wb, name) => !!SHEET_COMPANY[name.trim().toUpperCase()] && !isNewFormatSheet(wb, name)
+
 export function isLegacyFerryWorkbook(wb) {
-  return wb.SheetNames.some(n => SHEET_COMPANY[n.trim().toUpperCase()])
+  return wb.SheetNames.some(n => isLegacySheet(wb, n))
 }
 
 // Ελληνικά → λατινικά (1:1 για τα γράμματα πινακίδας, ώστε να κρατιούνται οι θέσεις των χαρακτήρων)
@@ -87,8 +92,8 @@ const cellDate = v => {
 export function parseLegacyFerries(wb, { fromDate = '2026-01-01' } = {}) {
   const out = []
   for (const name of wb.SheetNames) {
+    if (!isLegacySheet(wb, name)) continue
     const company = SHEET_COMPANY[name.trim().toUpperCase()]
-    if (!company) continue
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: null, raw: true })
     for (const r of rows) {
       const departure = cellDate(r[0])
