@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import * as XLSX from 'xlsx'
+import { isLegacyFerryWorkbook, parseLegacyFerries } from '../lib/legacyFerries'
 import {
   format, startOfMonth, endOfMonth, startOfWeek, addDays,
   isSameMonth, isToday, isSameDay, parseISO
@@ -8,6 +9,10 @@ import {
 import { el } from 'date-fns/locale'
 
 const COMPANIES = ['Hellenic Ferry Services', 'Blue Star']
+
+// Πινακίδα χωρίς κενά/παύλες, με ελληνικά ≡ λατινικά γράμματα
+const GR2LAT_PLATE = { Α:'A', Β:'B', Ε:'E', Η:'H', Ι:'I', Κ:'K', Μ:'M', Ν:'N', Ο:'O', Ρ:'P', Τ:'T', Χ:'X', Υ:'Y', Ζ:'Z' }
+const normPlateKey = t => (t || '').replace(/[\s-]/g, '').toUpperCase().replace(/[Α-Ω]/g, c => GR2LAT_PLATE[c] || c)
 
 // Short 2-3 letter codes για calendar display
 const PORT_SHORT = {
@@ -146,8 +151,11 @@ function normalizeCompany(raw) {
 // Data rows: DD/MM/YYYY | Greek route | plate | company | client | numeric cost
 function parseExcelToFerries(workbook) {
   const results = []
-  const ws = workbook.Sheets[workbook.SheetNames[0]]
+  // Διαβάζονται ΟΛΑ τα φύλλα (π.χ. «Blue Star» και «Hellenic Ferry Services»)· φύλλα χωρίς έγκυρες ημερομηνίες (Lists, Οδηγίες) αγνοούνται
+  for (const sheetName of workbook.SheetNames) {
+  const ws = workbook.Sheets[sheetName]
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true })
+  const sheetCompany = normalizeCompany(sheetName)
 
   for (const row of rows) {
     if (!row || row.every(c => c === null || c === undefined || c === '')) continue
@@ -168,7 +176,7 @@ function parseExcelToFerries(workbook) {
 
     const route = c1  // Already in Greek from clean format
     const truck = c2 ? c2.replace(/\s+/g, '').toUpperCase() : null
-    const company = normalizeCompany(c3) || 'Blue Star'
+    const company = normalizeCompany(c3) || (['Blue Star', 'Hellenic Ferry Services'].includes(sheetCompany) ? sheetCompany : 'Blue Star')
     const client = c4 ? String(c4).trim() : null
 
     // Cost: number directly or parse string like "1.234,56" or "1234.56"
@@ -193,6 +201,7 @@ function parseExcelToFerries(workbook) {
       booking_ref: null,
       notes:       client || null,
     })
+  }
   }
 
   return results
@@ -251,6 +260,8 @@ const COMPANY_COLORS = {
 
 export default function Ferries() {
   const [bookings, setBookings]         = useState([])
+  const [summaries, setSummaries]       = useState([])
+  const [showSummary, setShowSummary]   = useState(false)
   const [trucks, setTrucks]             = useState([])
   const [loading, setLoading]           = useState(true)
   const [current, setCurrent]           = useState(new Date())
@@ -262,7 +273,23 @@ export default function Ferries() {
   const [editing, setEditing]   = useState(null)
   const [saving, setSaving]     = useState(false)
   const [importModal, setImportModal] = useState(false)
-  const [importRows, setImportRows]   = useState([])
+  const [importAll, setImportAll]     = useState([])
+  const [importMonth, setImportMonth] = useState('all')
+  const importRows = importMonth === 'all' ? importAll : importAll.filter(r => r.departure.startsWith(importMonth))
+  // Το όνομα έρχεται από το Fleet (στήλη «Οδηγός»), όχι από το Excel
+  const fleetNameByPlate = new Map(trucks.map(t => [normPlateKey(t.tr), (t.driver || '').trim()]))
+  const fleetName = r => fleetNameByPlate.get(normPlateKey(r.truck)) || ''
+  const importProblems = (() => {
+    const missing = new Set(), noName = new Set(); let noPlate = 0
+    for (const r of importRows) {
+      if (!r.truck) { noPlate++; continue }
+      const k = normPlateKey(r.truck)
+      if (!fleetNameByPlate.has(k)) missing.add(r.truck)
+      else if (!fleetNameByPlate.get(k)) noName.add(r.truck)
+    }
+    return { missing: [...missing], noName: [...noName], noPlate }
+  })()
+  const importMonths = [...new Set(importAll.map(r => r.departure.substring(0, 7)))].sort()
   const [importing, setImporting]     = useState(false)
   const [importDone, setImportDone]   = useState(null) // { inserted, skipped }
 
@@ -286,7 +313,9 @@ export default function Ferries() {
     setLoading(true)
     const { data } = await supabase.from('ferries').select('*').order('departure')
     // Οι μηνιαίες συνόψεις (route «Σύνοψη …») μετράνε στο Στόλο, όχι στο ημερολόγιο
-    setBookings((data || []).filter(b => !(b.route || '').startsWith('Σύνοψη')))
+    const isSum = b => (b.route || '').startsWith('Σύνοψη')
+    setBookings((data || []).filter(b => !isSum(b)))
+    setSummaries((data || []).filter(isSum))
     setLoading(false)
   }
 
@@ -316,7 +345,10 @@ export default function Ferries() {
   const monthDs    = format(monthStart, 'yyyy-MM-dd')
   const monthDe    = format(monthEnd, 'yyyy-MM-dd')
   const monthBookings = bookings.filter(b => b.departure >= monthDs && b.departure <= monthDe)
-  const monthTotal = monthBookings.reduce((sum, b) => sum + (parseFloat(b.total_cost) || 0), 0)
+  const monthSummaries = summaries.filter(b => b.departure >= monthDs && b.departure <= monthDe)
+  const sumTotal   = monthSummaries.reduce((s, b) => s + (parseFloat(b.total_cost) || 0), 0)
+  const sumTickets = monthSummaries.reduce((s, b) => s + (parseInt(b.tickets) || 1), 0)
+  const monthTotal = monthBookings.reduce((sum, b) => sum + (parseFloat(b.total_cost) || 0), 0) + sumTotal
   const companyTotals = Object.fromEntries(
     COMPANIES.map(c => [c, monthBookings.filter(b => b.company === c).reduce((s, b) => s + (parseFloat(b.total_cost)||0), 0)])
   )
@@ -404,8 +436,13 @@ export default function Ferries() {
     reader.onload = ev => {
       const data = new Uint8Array(ev.target.result)
       const wb = XLSX.read(data, { type: 'array', cellDates: true })
-      const rows = parseExcelToFerries(wb)
-      setImportRows(rows)
+      // Παλιό αρχείο «karabia.xls» (φύλλα SF ANEK / HELLENIC FERRY SERVICES) ή το απλό format 6 στηλών
+      const legacy = isLegacyFerryWorkbook(wb)
+      const rows = legacy ? parseLegacyFerries(wb) : parseExcelToFerries(wb)
+      setImportAll(rows)
+      // Στο παλιό αρχείο ξεκινάμε με τον μήνα που βλέπεις στο ημερολόγιο (αν υπάρχει), αλλιώς όλα
+      const cur = format(current, 'yyyy-MM')
+      setImportMonth(legacy && rows.some(r => r.departure.startsWith(cur)) ? cur : 'all')
       setImportDone(null)
       setImportModal(true)
     }
@@ -419,18 +456,32 @@ export default function Ferries() {
     let inserted = 0, skipped = 0
 
     // Fetch existing records to detect duplicates (departure + truck + route)
+    // Οι πινακίδες συγκρίνονται χωρίς κενά και με ελληνικά/λατινικά γράμματα ως ίδια
+    const GR = { Α:'A', Β:'B', Ε:'E', Η:'H', Ι:'I', Κ:'K', Μ:'M', Ν:'N', Ο:'O', Ρ:'P', Τ:'T', Χ:'X', Υ:'Y', Ζ:'Z' }
+    const nPlate = t => (t || '').replace(/[\s-]/g, '').toUpperCase().replace(/[Α-Ω]/g, c => GR[c] || c)
     const { data: existing } = await supabase.from('ferries').select('departure,truck,route')
     const existingSet = new Set(
-      (existing || []).map(r => `${r.departure}|${(r.truck||'').toUpperCase()}|${r.route}`)
+      (existing || []).map(r => `${r.departure}|${nPlate(r.truck)}|${r.route}`)
     )
 
-    for (const row of importRows) {
+    const fresh = []
+    for (const src of importRows) {
+      const row = { ...src, notes: fleetName(src) || null }
       if (!row.departure || !row.route) { skipped++; continue }
-      const key = `${row.departure}|${(row.truck||'').toUpperCase()}|${row.route}`
+      const key = `${row.departure}|${nPlate(row.truck)}|${row.route}`
       if (existingSet.has(key)) { skipped++; continue }
-      const { error } = await supabase.from('ferries').insert([row])
-      if (error) skipped++
-      else { inserted++; existingSet.add(key) }
+      existingSet.add(key)
+      fresh.push(row)
+    }
+    // Εισαγωγή ανά 100· αν αποτύχει ένα κομμάτι, δοκιμή μία-μία
+    for (let i = 0; i < fresh.length; i += 100) {
+      const chunk = fresh.slice(i, i + 100)
+      const { error } = await supabase.from('ferries').insert(chunk)
+      if (!error) { inserted += chunk.length; continue }
+      for (const row of chunk) {
+        const { error: e2 } = await supabase.from('ferries').insert([row])
+        if (e2) skipped++; else inserted++
+      }
     }
     setImporting(false)
     setImportDone({ inserted, skipped })
@@ -535,14 +586,44 @@ export default function Ferries() {
         <div className="bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3">
           <p className="text-slate-400 text-xs font-medium uppercase tracking-wide mb-1">Σύνολο {format(current, 'MMM', { locale: el })}</p>
           <p className="text-green-400 text-xl font-bold">{monthTotal.toLocaleString('el-GR', { minimumFractionDigits: 2 })} €</p>
-          <p className="text-slate-500 text-xs mt-0.5">{monthBookings.length} κρατήσεις</p>
+          <p className="text-slate-500 text-xs mt-0.5">{monthBookings.length} κρατήσεις{sumTickets > 0 ? ` + ${sumTickets} εισιτήρια (σύνοψη)` : ''}</p>
         </div>
         <div className="bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3">
           <p className="text-slate-400 text-xs font-medium uppercase tracking-wide mb-1">Εισιτήρια</p>
-          <p className="text-white text-xl font-bold">{monthBookings.length}</p>
-          <p className="text-slate-500 text-xs mt-0.5">δρομολόγια μηνός</p>
+          <p className="text-white text-xl font-bold">{monthBookings.length + sumTickets}</p>
+          <p className="text-slate-500 text-xs mt-0.5">εισιτήρια μηνός</p>
         </div>
       </div>
+
+      {/* Σύνοψη εισιτηρίων ανά φορτηγό (μηνιαία σύνολα χωρίς ημερομηνίες) */}
+      {monthSummaries.length > 0 && (
+        <div className="bg-slate-800 border border-slate-700 rounded-2xl p-4">
+          <button onClick={() => setShowSummary(v => !v)} className="w-full flex items-center justify-between text-left">
+            <p className="text-slate-300 font-semibold text-xs uppercase tracking-wide">
+              🚢 Σύνοψη εισιτηρίων · {monthSummaries.length} φορτηγά · {sumTickets} εισιτήρια
+            </p>
+            <span className="text-slate-100 font-bold text-sm">
+              {sumTotal.toLocaleString('el-GR', { minimumFractionDigits: 2 })} € <span className="text-slate-500 text-xs ml-1">{showSummary ? '▲' : '▼'}</span>
+            </span>
+          </button>
+          {showSummary && (
+            <div className="mt-3 space-y-1.5 max-h-80 overflow-y-auto">
+              {[...monthSummaries].sort((a, b) => (a.notes || '').localeCompare(b.notes || '', 'el')).map(b => (
+                <div key={b.id} className="flex items-center justify-between bg-slate-700/40 rounded-xl px-3 py-2 text-sm">
+                  <div className="min-w-0">
+                    <span className="text-white font-medium">{b.truck}</span>
+                    <span className="text-slate-400 ml-2">{b.notes}</span>
+                  </div>
+                  <div className="shrink-0 ml-3 text-right">
+                    <span className="text-slate-400 text-xs mr-3">{parseInt(b.tickets) || 1} εισ.</span>
+                    <span className="text-green-400 font-semibold">{(parseFloat(b.total_cost) || 0).toLocaleString('el-GR', { minimumFractionDigits: 2 })} €</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Tab switch + calPlate filter */}
       <div className="flex items-center gap-3">
@@ -926,8 +1007,28 @@ export default function Ferries() {
                 <h2 className="text-lg font-bold text-white">📂 Import από Excel</h2>
                 <p className="text-slate-400 text-sm">{importRows.length} εγγραφές βρέθηκαν</p>
               </div>
+              {importMonths.length > 1 && (
+                <select value={importMonth} onChange={e => setImportMonth(e.target.value)}
+                  className="ml-auto mr-4 bg-slate-700 border border-slate-600 rounded-xl px-3 py-1.5 text-white text-sm">
+                  <option value="all">Όλοι οι μήνες ({importAll.length})</option>
+                  {importMonths.map(m => (
+                    <option key={m} value={m}>{m} ({importAll.filter(r => r.departure.startsWith(m)).length})</option>
+                  ))}
+                </select>
+              )}
               <button onClick={() => setImportModal(false)} className="text-slate-400 hover:text-white text-2xl">×</button>
             </div>
+
+            {/* Ειδοποίηση: λείπει το όνομα στο Fleet */}
+            {(importProblems.missing.length > 0 || importProblems.noName.length > 0 || importProblems.noPlate > 0) && (
+              <div className="mx-4 mt-3 bg-amber-900/30 border border-amber-600/50 rounded-xl px-4 py-3 text-sm text-amber-200 space-y-1 shrink-0">
+                <p className="font-semibold">⚠ Λείπει το όνομα από το Fleet</p>
+                {importProblems.missing.length > 0 && <p>Δεν υπάρχουν στο Fleet: <span className="font-mono">{importProblems.missing.join(', ')}</span></p>}
+                {importProblems.noName.length > 0 && <p>Υπάρχουν στο Fleet αλλά χωρίς όνομα (Οδηγός): <span className="font-mono">{importProblems.noName.join(', ')}</span></p>}
+                {importProblems.noPlate > 0 && <p>{importProblems.noPlate} γραμμές χωρίς πινακίδα.</p>}
+                <p className="text-amber-300/80 text-xs">Οι γραμμές θα περάσουν χωρίς όνομα. Καλύτερα συμπλήρωσε πρώτα το Fleet και μετά κάνε το import.</p>
+              </div>
+            )}
 
             {/* Preview table */}
             <div className="flex-1 overflow-auto p-4">
@@ -941,7 +1042,7 @@ export default function Ferries() {
                       <th className="text-left pb-2 pr-3">Δρομολόγιο</th>
                       <th className="text-left pb-2 pr-3">Πινακίδα</th>
                       <th className="text-left pb-2 pr-3">Εταιρεία</th>
-                      <th className="text-left pb-2 pr-3">Σημειώσεις</th>
+                      <th className="text-left pb-2 pr-3">Όνομα (από Fleet)</th>
                       <th className="text-right pb-2">Κόστος</th>
                     </tr>
                   </thead>
@@ -957,7 +1058,11 @@ export default function Ferries() {
 'bg-blue-900/50 border-blue-700 text-blue-300'
                           }`}>{r.company}</span>
                         </td>
-                        <td className="py-1.5 pr-3 text-slate-400 text-xs">{r.notes || '—'}</td>
+                        <td className="py-1.5 pr-3 text-xs">
+                          {fleetName(r)
+                            ? <span className="text-slate-300">{fleetName(r)}</span>
+                            : <span className="text-amber-400">{!r.truck ? '⚠ χωρίς πινακίδα' : fleetNameByPlate.has(normPlateKey(r.truck)) ? '⚠ λείπει όνομα στο Fleet' : '⚠ δεν υπάρχει στο Fleet'}</span>}
+                        </td>
                         <td className="py-1.5 text-right text-green-300 font-medium">
                           {r.total_cost ? `${r.total_cost.toLocaleString('el-GR')}€` : '—'}
                         </td>
